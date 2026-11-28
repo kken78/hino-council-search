@@ -190,6 +190,17 @@ function normCommittee(x) {
 
 const SCENE_KIND = { aisatsu: "aisatsu", ippan: "ippan", shitsugi: "shitsugi", reportqa: "shitsugi", report: "report", debate: "debate", proposal: "proposal" };
 
+// 発言1つの挨拶の区切り（決まり2〜4と、名指しの表 data/aisatsu.tsv で使う）。
+// そのほかの挨拶で、頭の字に AISATSU_WORD があればその字を aisatsuWord に置く。
+export function aisatsuSegment(sp, aisatsu, { date = null, pdf = null, ledger = false } = {}) {
+  const w = aisatsu === "hoka" && squash(sp.text).slice(0, HEAD).match(AISATSU_WORD);
+  return {
+    kind: "aisatsu", aisatsu, ...(w ? { aisatsuWord: w[0] } : {}), ...(ledger ? { aisatsuLedger: true } : {}),
+    date, pdf, member: sp.name, seat: isSeat(sp.role) ? toHalf(sp.role) : null, ...(isSeat(sp.role) || !sp.role ? {} : { role: sp.role }),
+    from: sp.sid, to: sp.sid, turns: [[0, "s"]],
+  };
+}
+
 export function parseDay(speeches, { date = null, pdf = null, agenda = [], first = false, last = false } = {}) {
   const segs = [];
   let scene = null, cur = null, call = null, ctxBills = [], qn = 0, aside = undefined, answerCall = false;
@@ -266,12 +277,7 @@ export function parseDay(speeches, { date = null, pdf = null, agenda = [], first
       prevChair = promptedBy;
       const a = cur ? null : aisatsuOf(sp);
       prevChair = null;
-      if (a) {
-        const g = { kind: "aisatsu", aisatsu: a, date, pdf, member: sp.name, seat: isSeat(sp.role) ? toHalf(sp.role) : null, role: isSeat(sp.role) ? null : sp.role, from: sp.sid, to: sp.sid, turns: [[0, "s"]] };
-        const w = a === "hoka" && squash(sp.text).slice(0, HEAD).match(AISATSU_WORD);
-        if (w) g.aisatsuWord = w[0];
-        segs.push(g);
-      }
+      if (a) segs.push(aisatsuSegment(sp, a, { date, pdf }));
       continue;
     }
     const kind = SCENE_KIND[scene];

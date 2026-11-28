@@ -107,3 +107,42 @@ test("ledger-draft：機械の turns から台帳と同じ列の下書きを作�
   assert.equal(parseLedger(text).rows.length, 1);
   assert.equal(draftTsv({}, parseLedger(tsv(ROWS))).rows.length, 0);
 });
+
+// ── 挨拶の名指しの表（data/aisatsu.tsv。#47）──
+import { parseAisatsuLedger, insertAisatsuLedger, AISATSU_COLUMNS } from "../lib/ledger.mjs";
+import { aisatsuSegment } from "../lib/proceedings.mjs";
+
+const aisatsuTsv = (rows) => [AISATSU_COLUMNS.join("\t"), ...rows.map((r) => r.join("\t"))].join("\n") + "\n";
+
+test("挨拶の名指しの表：種別の値・理由の空・同じ sid の2行は読み込みで止める", () => {
+  assert.equal(parseAisatsuLedger(aisatsuTsv([["0000000001_20260101_0003", "kaikai", "理由"]])).length, 1);
+  assert.throws(() => parseAisatsuLedger(aisatsuTsv([["0000000001_20260101_0003", "kaishi", "理由"]])), /aisatsu は/);
+  assert.throws(() => parseAisatsuLedger(aisatsuTsv([["0000000001_20260101_0003", "hoka", ""]])), /理由/);
+  assert.throws(() => parseAisatsuLedger(aisatsuTsv([["0000000001_20260101_0003", "hoka", "a"], ["0000000001_20260101_0003", "hoka", "b"]])), /同じ sid/);
+});
+
+test("挨拶の名指しの表：発言の順の位置に足し、印を付ける。ほかの区切りや決まりの挨拶に入っている発言は誤り", () => {
+  const sp = (i, role, name, text) => ({ i, sid: `0000000001_20260101_${String(i).padStart(4, "0")}`, role, name, text });
+  const days = [{ date: "2026-01-01", day: [
+    sp(1, "議長", "杉浦和人", "ここで、町長より発言が求められておりますので、これを許可いたします。町長。"),
+    sp(2, "町長", "堀江和博", "議員の皆さん、おはようございます。季節の移り変わりは早いものでございまして"),
+    sp(3, "議長", "杉浦和人", "日程第３ 議第１号を議題といたします。提案理由の説明を求めます。町長。"),
+    sp(4, "町長", "堀江和博", "それでは、提出議案について説明申し上げます。"),
+  ] }];
+  const segs = [{ kind: "proposal", from: days[0].day[3].sid, to: days[0].day[3].sid }];
+  const rows = parseAisatsuLedger(aisatsuTsv([[days[0].day[1].sid, "kaikai", "理由"], [days[0].day[3].sid, "hoka", "理由"], ["0000000002_20260101_0001", "hoka", "理由"]]));
+  const r = insertAisatsuLedger(segs, days, rows, aisatsuSegment);
+  assert.deepEqual(r.added, [days[0].day[1].sid]);
+  assert.equal(r.errors.length, 1);
+  assert.match(r.errors[0], /ほかの区切り（proposal/);
+  assert.deepEqual(segs.map((s) => s.kind), ["aisatsu", "proposal"]);
+  assert.equal(segs[0].aisatsu, "kaikai");
+  assert.equal(segs[0].aisatsuLedger, true);
+  assert.equal(segs[0].role, "町長");
+  assert.equal(segs[0].aisatsuWord, undefined);
+  // 決まりですでに挨拶の区切りに入っている発言
+  const segs2 = [aisatsuSegment(days[0].day[1], "kaikai", { date: "2026-01-01" })];
+  const r2 = insertAisatsuLedger(segs2, days, rows.slice(0, 1), aisatsuSegment);
+  assert.deepEqual(r2.added, []);
+  assert.match(r2.errors[0], /決まりですでに/);
+});

@@ -3,6 +3,7 @@
 //   readLedger() は2つの TSV を読み、{ rows, chair, byFrom, chairByFrom } を返す。
 //   applyLedger() は proceedings.json の一般質問の区切りに questions・chair・ledger を足す（index.mjs が使う）。
 //   質疑の台帳は readShitsugiLedger()・applyShitsugiLedger()（ファイルの後半。README「質疑の構造の決まり」）。
+//   挨拶の名指しの表（data/aisatsu.tsv）は readAisatsuLedger()・insertAisatsuLedger()（ファイルの終わり。README の proceedings.json の aisatsu）。
 import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -192,4 +193,57 @@ export function applyShitsugiLedger(seg, ledger) {
   seg.ledger = true;
   seg.bills = ledgerBills(rows);
   return true;
+}
+
+// ── 挨拶の名指しの表（data/aisatsu.tsv。#47）────────────────────────
+// 決まりの字に合わない挨拶を、依頼者が発言の ID を名指しして挨拶の区切りにする表。
+// 列：sid（発言の ID）・aisatsu（kaikai／heikai／hoka）・note（理由）。足した区切りには aisatsuLedger: true を付ける。
+export const AISATSU_FILE = "aisatsu.tsv";
+export const AISATSU_COLUMNS = ["sid", "aisatsu", "note"];
+export const AISATSU_KINDS = ["kaikai", "heikai", "hoka"];
+
+export function parseAisatsuLedger(text) {
+  const rows = parseTsv(text, AISATSU_COLUMNS, AISATSU_FILE);
+  const errors = [];
+  const seen = new Set();
+  for (const r of rows) {
+    const at = `${AISATSU_FILE} ${r._line}行目（${r.sid}）`;
+    if (!/^\d{10}_.+_\d{4}$/.test(r.sid)) errors.push(`${at}：sid の形が違います`);
+    if (!AISATSU_KINDS.includes(r.aisatsu)) errors.push(`${at}：aisatsu は ${AISATSU_KINDS.join("・")} のどれか`);
+    if (!r.note) errors.push(`${at}：note（理由）が空です`);
+    if (seen.has(r.sid)) errors.push(`${at}：同じ sid が2行あります`);
+    seen.add(r.sid);
+  }
+  if (errors.length) throw new Error(`挨拶の名指しの表の誤り ${errors.length} 件\n- ` + errors.join("\n- "));
+  return rows;
+}
+
+// 表が無ければ空（フォーク先など）
+export function readAisatsuLedger(dir = LEDGER_DIR) {
+  const p = join(dir, AISATSU_FILE);
+  return parseAisatsuLedger(existsSync(p) ? readFileSync(p, "utf8") : AISATSU_COLUMNS.join("\t") + "\n");
+}
+
+// 1つの会議の区切り（segments）に、表の行の挨拶の区切りを、発言の順の位置に足す。
+//   days：[{ date, day: [{ i, sid, role, name, text }] }]（index.mjs の日ごとの発言列）
+//   make：発言 → 区切り（proceedings.mjs の aisatsuSegment）
+// 返り値：{ added: 足した sid の配列, errors: [文] }。ほかの区切りに入っている発言、決まりですでに拾われた発言は足さずに errors に入れる。
+export function insertAisatsuLedger(segments, days, rows, make) {
+  const added = [], errors = [];
+  const pos = new Map(); // sid → [日の順, 発言の連番, 発言, 日付]
+  days.forEach(({ date, day }, d) => { for (const sp of day) pos.set(sp.sid, [d, sp.i, sp, date]); });
+  const keyOf = (sid) => { const p = pos.get(sid); return p ? p[0] * 1e6 + p[1] : null; };
+  for (const r of rows) {
+    const p = pos.get(r.sid);
+    if (!p) continue; // この会議の発言ではない（index.mjs が、どの会議にも無い sid を数えて止める）
+    const k = keyOf(r.sid);
+    const hit = segments.find((s) => s.kind !== "vote" && keyOf(s.from) != null && keyOf(s.from) <= k && k <= keyOf(s.to));
+    if (hit && hit.kind === "aisatsu") { errors.push(`${r.sid}：決まりですでに挨拶の区切り（${hit.aisatsu}）に入っています`); continue; }
+    if (hit) { errors.push(`${r.sid}：ほかの区切り（${hit.kind}、${hit.from}〜${hit.to}）に入っています`); continue; }
+    const seg = make(p[2], r.aisatsu, { date: p[3], ledger: true });
+    const at = segments.findIndex((s) => { const x = keyOf(s.kind === "vote" ? s.sid : s.from); return x != null && x > k; });
+    segments.splice(at < 0 ? segments.length : at, 0, seg);
+    added.push(r.sid);
+  }
+  return { added, errors };
 }
