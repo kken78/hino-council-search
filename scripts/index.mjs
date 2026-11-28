@@ -166,6 +166,32 @@ function run() {
     }
   }
 
+  // 範囲上程の件名（「議第62号から議第68号まで（令和５年度日野町一般会計歳入歳出決算についてほか６件）」）しか無い議案は、
+  // 同じ議案が上程された前の会議（9月付託→12月認定の決算など。直近3会議まで遡る）の、番号ごとの件名にする。
+  // 前の会議で、範囲のすべての番号に件名があり、範囲の最初の番号の件名が範囲上程の件名の「ほかN件」の前と同じで、
+  // 番号の数が N+1 のときだけ置き換える。範囲上程の件名は rangeTitle に、件名を取った会議は titleFrom に残す。
+  let rangeFixed = 0;
+  const toHalfNum = (x) => x.replace(/[０-９]/g, (d) => "０１２３４５６７８９".indexOf(d));
+  const RANGE = /^(.+)ほか([0-9０-９]+)件$/;
+  for (const [mi, m] of meetings.entries()) {
+    const groups = new Map();
+    for (const a of (gian[m.id] || { agenda: [] }).agenda) if (RANGE.test(a.title)) (groups.get(a.title) || groups.set(a.title, []).get(a.title)).push(a);
+    for (const [title, rows] of groups) {
+      const [, base, n] = title.match(RANGE);
+      if (rows.length !== +toHalfNum(n) + 1) continue;
+      for (let k = mi + 1; k <= mi + 3 && k < meetings.length; k++) {
+        const prev = (gian[meetings[k].id] || { agenda: [] }).agenda;
+        const hits = rows.map((r) => prev.find((x) => x.no === r.no));
+        if (!hits.some(Boolean)) continue;
+        if (hits.every((h) => h && !RANGE.test(h.title)) && sqT(hits[0].title) === sqT(base)) {
+          rows.forEach((r, i) => { r.rangeTitle = r.title; r.title = hits[i].title; r.kind = hits[i].kind; r.titleFrom = meetings[k].id; });
+          rangeFixed += rows.length;
+        }
+        break;
+      }
+    }
+  }
+
   mkdirSync(DATA, { recursive: true });
   const manifest = writeIndex(DATA, index);
   writeFileSync(join(DATA, "gian.json"), JSON.stringify(gian, null, 2));
@@ -186,6 +212,7 @@ function run() {
   console.log(`proceedings.json: 一般質問 ${cnt("ippan")} / 議案質疑 ${cnt("shitsugi")} / 委員長報告 ${cnt("report")} / 討論 ${cnt("debate")} / 提案説明 ${cnt("proposal")} / 採決 ${cnt("vote")}`);
   console.log(`  一般質問の台帳：${ledgerSegs} 区切り・${ledgerQs} 問（台帳の無い区切り ${cnt("ippan") - ledgerSegs}）`);
   console.log(`  質疑の台帳：${shitsugiSegs} 区切り・${shitsugiRows} 行（台帳の無い区切り ${cnt("shitsugi") - shitsugiSegs}）`);
+  console.log(`  範囲上程の件名を前の会議の件名にした議案：${rangeFixed} 件`);
   console.log(`gian.json : 議案 ${Object.values(gian).reduce((s,g)=>s+g.agenda.length,0)} 件 / 一般質問者 ${Object.values(gian).reduce((s,g)=>s+g.ippan.length,0)} 名`);
 }
 run();
