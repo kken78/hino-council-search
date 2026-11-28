@@ -21,11 +21,16 @@ function refsIn(s) {
   }
   return out;
 }
+// 日程の番号。会議録には「日程第11号 議第77号」のように「号」の付いた書き方もある（令和6年12月2日）。
+// 「号」は、すぐ後ろに議案の番号が続くときだけ日程の番号の一部として除く。
+const NITTEI = new RegExp(`日程第\\d+(?:号(?=(?:${PFX})第\\d))?`, "g");
+// 除外の「を除く」は、すぐ後ろに議案の番号が続くものだけ（「…を除く議第100号から…」）。
+// 「特定財源を除く歳入」（委員長報告の本文）や「修正議決をした部分を除く部分」は除外ではない。
+const EXCL = new RegExp(`を除く[、,]?(?=(?:${PFX})第\\d)`, "g");
 export function expandBills(str) {
-  const s = toHalf(squash(str)).replace(/日程第\d+/g, ""); // 「議第95号から日程第29議第121号まで」
-  const k = s.lastIndexOf("を除く");
+  const s = toHalf(squash(str)).replace(NITTEI, ""); // 「議第95号から日程第29議第121号まで」
+  const k = [...s.matchAll(EXCL)].map((m) => m.index).pop() ?? -1;
   if (k >= 0) {
-    // 「…を除く議第100号から…」は除外。後ろに番号が無い「議第71号の修正議決をした部分を除く部分」は除外ではない
     const excl = new Set(refsIn(s.slice(0, k))), incl = refsIn(s.slice(k));
     if (incl.length) return [...new Set(incl.filter((b) => !excl.has(b)))];
   }
@@ -134,9 +139,13 @@ const topicOf = (answer) => firstMatch(answer, TOPIC_A);
 const topicOfQuestion = (q) => firstMatch(q, TOPIC_Q);
 
 // ── 議長発言の読み取り ───────────────────────────────────
+// 同じ発言の中で、前の日程に続けて読み上げる日程（「…提案理由の説明を求めます。また、日程第33 報第１号…についても、併せて、町長の説明を求めます」
+// 「あわせて、日程第30…」「併せて、日程第４…」「日程第3から日程第29まで」）。新しい場面の始まりとしない。
+// 会議録では「また、日程第」「併せて、日程第」は、提案理由の説明か質疑の続きでだけ使われている（2017〜2026年の議長の発言で確認。#47・#49）。
+const CONT = "(?<!(?:あわせて|併せて|また)、?|から)";
 // 場面切替の決まり文句（出現位置順に適用し、最後のものが有効）
 const PHRASES = [
-  [/(?<!あわせて、?|から)日程第[0-9０-９]+/g, "agenda"], // 「あわせて、日程第30…」「日程第3から日程第29まで」の後側は同じ場面の続き
+  [new RegExp(`${CONT}日程第[0-9０-９]+`, "g"), "agenda"], // 「あわせて、日程第30…」「また、日程第33…」「日程第3から日程第29まで」の後側は同じ場面の続き
   [/一般質問を(行います|許可|続行|続け)|順次発言を許可|一般質問に入ります/g, "ippan"],
   [/委員長(報告)?に対する質疑/g, "reportqa"],
   [/質疑に入ります|質疑を行います|質疑は(ございませんか|ありませんか)|質疑ございませんか|ほかに質疑/g, "shitsugi"],
@@ -195,7 +204,7 @@ export function parseDay(speeches, { date = null, pdf = null, agenda = [] } = {}
       for (const v of votesIn(sp.text, ctxBills, agenda)) segs.push({ kind: "vote", date, pdf, sid: sp.sid, ...v });
       // 文脈議案：日程・採決の対象として読み上げられた議案
       let k = -1;
-      for (const x of t.matchAll(/(?<!あわせて、?|から)日程第/g)) k = x.index;
+      for (const x of t.matchAll(new RegExp(`${CONT}日程第`, "g"))) k = x.index;
       const b = expandBills(k >= 0 ? t.slice(k) : t);
       if (b.length && /日程第|議題|採決|付託|提案理由/.test(t)) ctxBills = b;
       for (const [, act] of hits) {
