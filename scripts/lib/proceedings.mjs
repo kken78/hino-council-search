@@ -1,4 +1,4 @@
-// proceedings.mjs — 1日分の発言列から審議の場面（一般質問・議案質疑・委員長報告・討論・提案説明・採決）を切り出す。
+// proceedings.mjs — 1日分の発言列から審議の場面（開会の挨拶・一般質問・議案質疑・委員長報告・討論・提案説明・採決）を切り出す。
 // 議長の決まり文句（「各案に対する質疑に入ります」「次に、N番、X君。」「よって、…と決しました」など）で場面を切り替える状態機械。
 // 入力 speeches: [{ i, sid, role, name, text }]（その日の発言順。i は sid 末尾の連番）
 // 出力 segments: proceedings.json の segments 要素（README §4 参照）。
@@ -143,8 +143,16 @@ const topicOfQuestion = (q) => firstMatch(q, TOPIC_Q);
 // 「あわせて、日程第30…」「併せて、日程第４…」「日程第3から日程第29まで」）。新しい場面の始まりとしない。
 // 会議録では「また、日程第」「併せて、日程第」は、提案理由の説明か質疑の続きでだけ使われている（2017〜2026年の議長の発言で確認。#47・#49）。
 const CONT = "(?<!(?:あわせて|併せて|また)、?|から)";
+// 開会の挨拶を促す字（#47）。会議の初日の初めに、議長（議員の一般選挙のあとの初めての会議では事務局長）が
+// 「ここで、町長より招集の挨拶があります」「町長より挨拶があります」「副町長から招集の挨拶があります」
+// 「町長より開会のご挨拶がありますので、これを許可いたします」「町長より招集のご挨拶がございます」のように言う（2017〜2026年の会議録で確認）。
+// 「招集の」「開会の」か、何も付かない「挨拶」だけを拾う。「町長より閉会のご挨拶がございます」「町長挨拶。」（閉会のとき）は拾わない。
+// 「町長より発言を求められておりますので、これを許可いたします」は、開会の挨拶にもおわびや訂正にも使われるので拾わない。
+const AISATSU_SRC = "(?:副町長|町長)(?:より|から)(?:招集の|開会の)?ご?挨拶が(?:あります|ございます)";
+const AISATSU = new RegExp(AISATSU_SRC);
 // 場面切替の決まり文句（出現位置順に適用し、最後のものが有効）
 const PHRASES = [
+  [new RegExp(AISATSU_SRC, "g"), "aisatsu"],
   [new RegExp(`${CONT}日程第[0-9０-９]+`, "g"), "agenda"], // 「あわせて、日程第30…」「また、日程第33…」「日程第3から日程第29まで」の後側は同じ場面の続き
   [/一般質問を(行います|許可|続行|続け)|順次発言を許可|一般質問に入ります/g, "ippan"],
   [/委員長(報告)?に対する質疑/g, "reportqa"],
@@ -167,7 +175,7 @@ function normCommittee(x) {
   return c ? c + "委員会" : null;
 }
 
-const SCENE_KIND = { ippan: "ippan", shitsugi: "shitsugi", reportqa: "shitsugi", report: "report", debate: "debate", proposal: "proposal" };
+const SCENE_KIND = { aisatsu: "aisatsu", ippan: "ippan", shitsugi: "shitsugi", reportqa: "shitsugi", report: "report", debate: "debate", proposal: "proposal" };
 
 export function parseDay(speeches, { date = null, pdf = null, agenda = [] } = {}) {
   const segs = [];
@@ -195,6 +203,8 @@ export function parseDay(speeches, { date = null, pdf = null, agenda = [] } = {}
     if (!sp.text) continue;
     if (isChair(sp.role)) {
       const t = squash(sp.text);
+      // 開会の挨拶は、促された人の続けての発言だけ。次の議長の発言で終わる
+      if (scene === "aisatsu") { close(); scene = null; }
       // 訂正が続けて複数人（議長が氏名だけ呼ぶ）なら挟まりを継続。「次に、７番、奥平英雄君。」のように議席番号つきで議員を指名したら元の場面に戻す
       if (aside !== undefined && !(/^[^。]{1,12}君。$/.test(t) && !/[0-9０-９]+番/.test(t))) { scene = aside; aside = undefined; }
       // 採決結果（同じ発言内の文脈議案を先に更新）
@@ -222,8 +232,17 @@ export function parseDay(speeches, { date = null, pdf = null, agenda = [] } = {}
       answerCall = !!(cur && cur.kind === "shitsugi" && /委員長|提出者/.test(t) && (/答弁/.test(t) || /(委員長|提出者)。?$/.test(t) || (c && c[1])));
       continue;
     }
+    // 議員の一般選挙のあとの初めての会議では、議長が決まる前に事務局長が開会の挨拶を促す
+    if (/事務局長$/.test(sp.role || "") && AISATSU.test(squash(sp.text))) { close(); scene = "aisatsu"; aside = undefined; call = null; continue; }
     if (!scene) continue;
     const kind = SCENE_KIND[scene];
+    if (kind === "aisatsu") {
+      // 当局（町長・副町長など）の1人の続けての発言。ほかの人の発言が来たら終わる
+      if (sp.role && !isSeat(sp.role) && (!cur || (cur.kind === "aisatsu" && cur.member === sp.name))) { if (!cur) open("aisatsu", sp); push(sp, "s"); }
+      else { close(); scene = null; }
+      call = null;
+      continue;
+    }
     if (isSeat(sp.role) && kind === "shitsugi" && cur && cur.kind === "shitsugi" && cur.member !== sp.name && (answerCall || cur.answerer === sp.name)) {
       // 委員長・提出者としての答弁（議員が答える）
       cur.answerer = sp.name;
@@ -290,7 +309,7 @@ export function parseDay(speeches, { date = null, pdf = null, agenda = [] } = {}
     }
     if (s.kind === "proposal") s.bills = s.ctx && s.ctx.length ? s.ctx : expandBills(ownText.slice(0, 400));
     delete s._texts; delete s.fromI; delete s.ctx;
-    if (s.kind !== "proposal") delete s.role;
+    if (s.kind !== "proposal" && s.kind !== "aisatsu") delete s.role;
   }
   return segs;
 }
