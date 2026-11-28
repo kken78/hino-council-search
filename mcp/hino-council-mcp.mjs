@@ -56,7 +56,7 @@ const CACHE_DIR =
   process.env.HINO_MCP_CACHE || path.join(os.homedir(), ".cache", "hino-council-mcp");
 const MAX_AGE_MS = Number(process.env.HINO_MCP_MAX_AGE_HOURS || 24) * 3600 * 1000;
 
-const SERVER_INFO = { name: "hino-council-mcp", version: "0.6.0" };
+const SERVER_INFO = { name: "hino-council-mcp", version: "0.7.0" };
 
 // クライアント（Claude）への利用方針。冒頭のデータ自己申告は起動時に実データから生成する
 // （council-dashboard はフォークで他自治体運用があるため、「日野町」をハードコードしない）。
@@ -184,7 +184,10 @@ let PAGES = null; // meeting_pages.json（会議録ID→案内ページURL・任
 let SEGS = new Map(); // 会議ID → 場面の配列（_a/_b は IDX の位置）
 let META = {}; // 集計メタ
 
-const SCENE = { ippan: "一般質問", shitsugi: "議案質疑", report: "委員長報告", debate: "討論", proposal: "提案説明", vote: "採決" };
+// 挨拶（aisatsu）の種別の言葉（hino-council-search の scripts/preview.tpl.html と同じ）
+const AISATSU_NAME = { kaikai: "開会の挨拶", heikai: "閉会の挨拶", hoka: "そのほかの挨拶" };
+const aisatsuOf = (sg) => (sg && sg.kind === "aisatsu" ? { aisatsu: AISATSU_NAME[sg.aisatsu] || "挨拶", ...(sg.aisatsuWord ? { aisatsu_word: sg.aisatsuWord } : {}) } : {});
+const SCENE = { aisatsu: "挨拶", ippan: "一般質問", shitsugi: "議案質疑", report: "委員長報告", debate: "討論", proposal: "提案説明", vote: "採決" };
 const toHalf = (s) => String(s || "").replace(/[０-９]/g, (d) => "０１２３４５６７８９".indexOf(d));
 /** 「議第105号」「議第１０５」「105」などを議案キー「議第105号」へ */
 function normBill(b) {
@@ -240,7 +243,7 @@ async function boot() {
         if (a == null || b == null) continue;
         const seg = { ...sg, _a: a, _b: b, _nMember: norm(sg.member) };
         list.push(seg);
-        for (let k = a; k <= b; k++) if (!/議長$/.test(IDX[k].role || "")) IDX[k]._scene = sg.kind;
+        for (let k = a; k <= b; k++) if (!/議長$/.test(IDX[k].role || "")) { IDX[k]._scene = sg.kind; if (sg.kind === "aisatsu") IDX[k]._aisatsuSeg = sg; }
       }
       SEGS.set(mid, list);
     }
@@ -558,6 +561,7 @@ function memberBlocks(meetingId, nMember) {
       return {
         block: i,
         scene: SCENE[sg.kind],
+        ...aisatsuOf(sg),
         date: sg.date,
         pdf: entries[0].pdf,
         speeches: entries.length,
@@ -757,7 +761,7 @@ const TOOLS = [
   },
   {
     name: "search_speeches",
-    description: "会議録の発言（{SPEECHES}件・編集前全文）をキーワード検索する。空白区切りAND、先頭 - はNOT。答弁例を探すときは speaker に '町長' 等の役職名を role に入れるか、氏名を speaker に指定する。scene で場面（一般質問・議案質疑・委員長報告・討論・提案説明）に絞り込める。",
+    description: "会議録の発言（{SPEECHES}件・編集前全文）をキーワード検索する。空白区切りAND、先頭 - はNOT。答弁例を探すときは speaker に '町長' 等の役職名を role に入れるか、氏名を speaker に指定する。scene で場面（挨拶・一般質問・議案質疑・委員長報告・討論・提案説明）に絞り込める。挨拶の結果には種別（開会の挨拶・閉会の挨拶・そのほかの挨拶）を aisatsu で返す。",
     inputSchema: {
       type: "object",
       properties: {
@@ -766,7 +770,7 @@ const TOOLS = [
         role: { type: "string", description: "肩書で絞り込み（例: 町長, 教育長, ◯番）" },
         meetingId: { type: "string", description: "会議IDで絞り込み" },
         year: { type: "integer", description: "西暦年で絞り込み" },
-        scene: { type: "string", enum: ["一般質問", "議案質疑", "委員長報告", "討論", "提案説明"], description: "場面で絞り込み（審議構造データがある場合）" },
+        scene: { type: "string", enum: ["挨拶", "一般質問", "議案質疑", "委員長報告", "討論", "提案説明"], description: "場面で絞り込み（審議構造データがある場合）" },
         limit: { type: "integer", description: "最大件数（既定10）" },
       },
       required: ["query"],
@@ -799,6 +803,7 @@ const TOOLS = [
           name: e.name,
           agendaRef: e.agendaRef,
           ...(e._scene ? { scene: SCENE[e._scene] } : {}),
+          ...aisatsuOf(e._aisatsuSeg),
           snippet: snippet(e.text, e._nm, pq.and),
           pdf: e.pdf,
         })),
