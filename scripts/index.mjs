@@ -125,8 +125,14 @@ function run() {
       const n = x => parseInt(String(x.no).replace(/\D/g, ""), 10) || 0;
       return n(a) - n(b);
     });
-    // 審議構造（開会の挨拶・一般質問・議案質疑・委員長報告・討論・提案説明・採決）。gian には任意項目として要約を足す（既存項目は不変）。
-    const segments = days.flatMap(({ date, day }) => parseDay(day, { date, agenda }));
+    // 審議構造（挨拶・一般質問・議案質疑・委員長報告・討論・提案説明・採決）。gian には任意項目として要約を足す（既存項目は不変）。
+    // 会議の初日と最終日（挨拶の決まりに使う。日付が無いときは会議録の並び）
+    const dates = days.map((d) => d.date).filter(Boolean).sort();
+    const segments = days.flatMap(({ date, day }, i) => parseDay(day, {
+      date, agenda,
+      first: date ? date === dates[0] : i === 0,
+      last: date ? date === dates[dates.length - 1] : i === days.length - 1,
+    }));
     // 一般質問の区切りに台帳があれば、問いごとの構造（questions）・議長の注意（chair）を足し、方式と題を台帳から作る
     for (const s of segments) if (s.kind === "ippan" && applyLedger(s, ledger)) { ledgerSegs++; ledgerQs += s.questions.length; }
     // 質疑の区切りに台帳があれば、議案ごとの発言と答弁（parts）・議長の注意（chair）を足し、bills を台帳にそろえる
@@ -209,7 +215,7 @@ function run() {
   console.log(`index: ${index.length} 発言 / ${indexedIds.size} 会議 / 発言者 ${speakers.size} 名（${manifest.shards.length} 年に分割）`);
   const segs = Object.values(proceedings).flatMap((p) => p.segments);
   const cnt = (k) => segs.filter((s) => s.kind === k).length;
-  console.log(`proceedings.json: 開会の挨拶 ${cnt("aisatsu")} / 一般質問 ${cnt("ippan")} / 議案質疑 ${cnt("shitsugi")} / 委員長報告 ${cnt("report")} / 討論 ${cnt("debate")} / 提案説明 ${cnt("proposal")} / 採決 ${cnt("vote")}`);
+  console.log(`proceedings.json: 挨拶 ${cnt("aisatsu")}（開会 ${segs.filter((s) => s.aisatsu === "kaikai").length}・閉会 ${segs.filter((s) => s.aisatsu === "heikai").length}・そのほか ${segs.filter((s) => s.aisatsu === "hoka").length}） / 一般質問 ${cnt("ippan")} / 議案質疑 ${cnt("shitsugi")} / 委員長報告 ${cnt("report")} / 討論 ${cnt("debate")} / 提案説明 ${cnt("proposal")} / 採決 ${cnt("vote")}`);
   console.log(`  一般質問の台帳：${ledgerSegs} 区切り・${ledgerQs} 問（台帳の無い区切り ${cnt("ippan") - ledgerSegs}）`);
   console.log(`  質疑の台帳：${shitsugiSegs} 区切り・${shitsugiRows} 行（台帳の無い区切り ${cnt("shitsugi") - shitsugiSegs}）`);
   console.log(`  範囲上程の件名を前の会議の件名にした議案：${rangeFixed} 件`);

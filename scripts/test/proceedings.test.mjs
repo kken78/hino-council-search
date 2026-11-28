@@ -260,6 +260,7 @@ test("開会の挨拶：議長の「町長より招集の挨拶があります�
   ]));
   assert.deepEqual(kinds(segs), ["aisatsu", "proposal"]);
   const a = segs[0];
+  assert.equal(a.aisatsu, "kaikai");
   assert.equal(a.from, "0000000001_20260101_0001");
   assert.equal(a.to, "0000000001_20260101_0001");
   assert.equal(a.role, "町長");
@@ -294,13 +295,54 @@ test("開会の挨拶：議員の一般選挙のあとの初めての会議で�
   assert.equal(segs[0].member, "堀江和博");
 });
 
-test("開会の挨拶：閉会の挨拶と「発言を求められて」のあとの挨拶は拾わない", () => {
+test("挨拶：閉会の挨拶の促し（閉会のご挨拶・町長挨拶。）のあとの発言は閉会の挨拶", () => {
   for (const text of [
     "ここで、町長より閉会のご挨拶がございます。町長。",
     "以上で本日の日程は全て終了いたしました。これをもちまして令和３年第３回臨時会を閉会いたします。町長挨拶。",
-    "ここで、町長より発言を求められておりますので、これを許可いたします。町長。",
   ]) {
     const segs = parseDay(day([["議長", "杉浦和人", text], ["町長", "堀江和博", "閉会にあたりまして、一言ご挨拶を申し上げます。"]]));
+    assert.deepEqual(segs.map((s) => [s.kind, s.aisatsu]), [["aisatsu", "heikai"]], text);
+  }
+});
+
+test("挨拶：「発言を求められて」のあとは、発言の頭の字と会議の初日・最終日で決める", () => {
+  const ask = ["議長", "杉浦和人", "ここで、町長より発言を求められておりますので、これを許可いたします。町長。"];
+  const open = ["町長", "堀江和博", "皆様、おはようございます。令和８年１月臨時会議の開会にあたりまして、一言ご挨拶を申し上げます。"];
+  const close = ["町長", "堀江和博", "閉会にあたりまして、一言ご挨拶を申し上げます。"];
+  const vote = ["議長", "杉浦和人", "起立全員であります。よって、議第１号は、原案のとおり可決することに決しました。"];
+  const sub = (segs) => segs.filter((s) => s.kind === "aisatsu").map((s) => s.aisatsu);
+  assert.deepEqual(sub(parseDay(day([ask, open]), { first: true })), ["kaikai"]);
+  assert.deepEqual(sub(parseDay(day([ask, open]), { first: false })), []); // 初日でなければ拾わない
+  assert.deepEqual(sub(parseDay(day([vote, ask, close]), { last: true })), ["heikai"]);
+  assert.deepEqual(sub(parseDay(day([vote, ask, close]), { last: false })), []); // 最終日でなければ拾わない
+  assert.deepEqual(sub(parseDay(day([ask, close]), { last: true })), []); // その日に採決が無ければ拾わない
+  // 「〈会議〉の終わりに際しまして」も閉会の挨拶
+  assert.deepEqual(sub(parseDay(day([vote, ask, ["町長", "堀江和博", "７月臨時会議の終わりに際しまして、一言ご挨拶を申し上げます。"]]), { last: true })), ["heikai"]);
+});
+
+test("挨拶：そのほかの挨拶（教育長・退任・議員の就任）。添える字は発言の頭の字だけ", () => {
+  const segs = parseDay(day([
+    ["議長", "杉浦和人", "ここで、副町長より発言を求められておりますので、これを許可いたします。副町長。"],
+    ["副町長", "津田誠司", "このたび、令和５年３月をもって日野町副町長を退任することとなりました。退任にあたりまして、議長のお許しを頂きましたので、一言ご挨拶を申しげます。"],
+    ["議長", "杉浦和人", "ここで、教育長から発言を求められておりますので、これを許可いたします。教育長。"],
+    ["教育長", "安田寛次", "議長の許可を得ましたので、一言ご挨拶をさせていただきたいと思います。"],
+    ["議長", "杉浦和人", "ここで、７番、野矢貴之君より発言を求められておりますので、これを許可いたします。７番、野矢貴之君。"],
+    ["7番", "野矢貴之", "ただいま副議長の選挙、投票によりまして指名を頂きました野矢貴之でございます。副議長の職に就くにあたりまして、一言ご挨拶を申し上げます。"],
+  ]));
+  assert.deepEqual(segs.map((s) => [s.kind, s.aisatsu, s.aisatsuWord || null, s.role || null, s.seat]), [
+    ["aisatsu", "hoka", "退任にあたりまして", "副町長", null],
+    ["aisatsu", "hoka", null, "教育長", null],
+    ["aisatsu", "hoka", "副議長の職に就くにあたりまして", null, "7番"],
+  ]);
+});
+
+test("挨拶：「発言を求められて」のあとの、おわび・答弁の訂正・報告は拾わない", () => {
+  for (const text of [
+    "皆様、おはようございます。一言おわびを申し上げます。このたび、本町職員が官製談合",
+    "先ほどの私の答弁で誤りがございまして、訂正をさせていただきたいと思います。",
+    "議長のお許しを頂きましたので、行政報告をさせていただきます。",
+  ]) {
+    const segs = parseDay(day([["議長", "杉浦和人", "ここで、町長より発言を求められておりますので、これを許可いたします。町長。"], ["町長", "堀江和博", text]]), { first: true, last: true });
     assert.deepEqual(kinds(segs), [], text);
   }
 });
