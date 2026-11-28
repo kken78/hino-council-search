@@ -158,7 +158,7 @@ footer{margin:34px 0 16px;font-size:var(--portal-fs-sub);color:var(--slate);bord
       <label class="fcol">会議<select id="fMeeting"><option value="">すべての会議</option></select></label>
       <label class="fcol">発言者<input id="fSpeaker" type="text" list="spkList" placeholder="氏名・役職"><datalist id="spkList"></datalist></label>
       <label class="fcol">区分<select id="fRole"><option value="">議員・当局すべて</option><option value="議員">議員</option><option value="当局">当局（執行部）</option><option value="議長">議長</option></select></label>
-      <label class="fcol" id="fSceneWrap" hidden>場面<select id="fScene"><option value="">すべての場面</option><option value="ippan">一般質問</option><option value="shitsugi">議案質疑</option><option value="report">委員長報告</option><option value="debate">討論</option><option value="proposal">提案説明</option><option value="other">その他（議事進行など）</option></select></label>
+      <label class="fcol" id="fSceneWrap" hidden>場面<select id="fScene"><option value="">すべての場面</option><option value="aisatsu">挨拶</option><option value="ippan">一般質問</option><option value="shitsugi">議案質疑</option><option value="report">委員長報告</option><option value="debate">討論</option><option value="proposal">提案説明</option><option value="other">その他（議事進行など）</option></select></label>
       <label class="fcol">種別<select id="fType"><option value="">すべて</option><option>定例会</option><option>臨時会</option></select></label>
       <label class="fcol">並び<select id="fSort"><option value="date">新しい会議順</option><option value="oldest">古い会議順</option><option value="relevance">関連度</option></select></label>
     </div>
@@ -217,7 +217,7 @@ function snippet(text,r){if(!r.length)return esc(text.slice(0,200))+(text.length
 function fullHL(text,r){if(!r.length)return esc(text);let o="",cur=0;for(const[s,e]of r){if(s>cur)o+=esc(text.slice(cur,s));o+="<mark>"+esc(text.slice(s,e))+"</mark>";cur=e;}o+=esc(text.slice(cur));return o;}
 
 // 審議構造（proceedings.json・任意）：議長以外の発言に場面を付ける（e._seg）。無ければ従来表示。
-const SCENE={ippan:"一般質問",shitsugi:"議案質疑",report:"委員長報告",debate:"討論",proposal:"提案説明",vote:"採決"};
+const SCENE={aisatsu:"挨拶",ippan:"一般質問",shitsugi:"議案質疑",report:"委員長報告",debate:"討論",proposal:"提案説明",vote:"採決"};
 const posOf=new Map();index.forEach((e,k)=>posOf.set(e.sid,k));
 const segByFrom=new Map();
 const isChairRole=r=>/議長$/.test(r||"");
@@ -226,7 +226,9 @@ const voteBySid=new Map();
 function mapSegments(){if(!proceedings)return;for(const mid in proceedings)for(const sg of proceedings[mid].segments){if(sg._a!=null)continue;if(sg.kind==="vote"){const k=posOf.get(sg.sid);if(k!=null){sg._a=sg._b=k;sg._mid=mid;voteBySid.set(sg.sid,sg);}continue;}if(!sg.from)continue;const a=posOf.get(sg.from),b=posOf.get(sg.to);if(a==null||b==null)continue;sg._a=a;sg._b=b;sg._mid=mid;segByFrom.set(sg.from,sg);for(let k=a;k<=b;k++)if(!isChairRole(index[k].role))index[k]._seg=sg;}}
 mapSegments();if(proceedings)$("#fSceneWrap").hidden=false;
 const sceneOf=e=>e._seg?e._seg.kind:"other";
-const sceneLabel=sg=>sg.kind==="debate"&&sg.stance?sg.stance+"討論":sg.kind==="report"&&sg.committee?"委員長報告（"+sg.committee.replace(/委員会$/,"")+"）":SCENE[sg.kind];
+// 挨拶は種別の言葉。やりとりの見出し（full）では、そのほかの挨拶に発言の頭の字（aisatsuWord）があれば添える（発言の札は短いまま）
+const AISATSU_LABEL={kaikai:"開会の挨拶",heikai:"閉会の挨拶",hoka:"挨拶"};
+const sceneLabel=(sg,full)=>sg.kind==="aisatsu"?(AISATSU_LABEL[sg.aisatsu]||"挨拶")+(full&&sg.aisatsuWord?"（"+sg.aisatsuWord+"）":""):sg.kind==="debate"&&sg.stance?sg.stance+"討論":sg.kind==="report"&&sg.committee?"委員長報告（"+sg.committee.replace(/委員会$/,"")+"）":SCENE[sg.kind];
 // 場面内の各発言のラベル（質問／再質問／再々質問／答弁）
 function turnLabels(sg){const m=new Map();if(!sg.turns)return m;const pre=sg.from.slice(0,-4),f0=parseInt(sg.from.slice(-4),10);const sidOf=off=>pre+String(f0+off).padStart(4,"0");
   // 議会だよりの全質問の位置が分かっている一般質問は、その番号で「質問／再質問」を付け直す（会議録だけの判定より正確）
@@ -319,7 +321,7 @@ function turnText(t,open,para){if(open&&para){const ph=paraHTML(t,para);if(ph)re
 function openThread(sg,focusSid,opt){
   const dlg=$("#thread"),m=toc.find(t=>t.id===sg._mid)||{name:""};const labels=labelsFor(sg);
   const bl=sg.bills&&sg.bills.length?sg.bills.slice(0,3).join("、")+(sg.bills.length>3?" ほか"+(sg.bills.length-3)+"件":""):"";
-  $("#threadTitle").textContent=sg.kind==="vote"?"採決："+bl:(sg.member+(sg.seat?"（"+sg.seat+"）":"")+" の"+sceneLabel(sg));
+  $("#threadTitle").textContent=sg.kind==="vote"?"採決："+bl:(sg.member+(sg.seat?"（"+sg.seat+"）":"")+" の"+sceneLabel(sg,true));
   $("#threadSub").textContent=[m.name,sg.date,sg.style?"質問方式："+(sg.ledger?ledgerStyle(sg):sg.style):"",sg.kind==="vote"?sg.result+(sg.method?"（"+sg.method+"）":""):(sg.bills&&sg.bills.length?"対象："+sg.bills.join("、"):"")].filter(Boolean).join("　|　");
   const tp=(sg.topics||[]).filter(x=>x.src==="bulletin"),tp2=(sg.topics||[]).filter(x=>x.src!=="bulletin");
   const nq=[...labels.values()].filter(x=>x.t==="q"||x.t==="rq").length,na=[...labels.values()].filter(x=>x.t==="a").length;

@@ -66,6 +66,10 @@ Claude Desktop の場合は `claude_desktop_config.json` に追加：
 > `proceedings.json` を読み、議案質疑の区切りに、議案ごとの発言と答弁（`parts`）と議長の注意（`chair`）を返すようにしました。
 > `get_exchange` の各発言の見出し（`turn`）も台帳の種類と議案から付け、`get_bill_deliberation` の議案質疑は台帳の bill で引いて、その議案の発言と答弁を返します。
 
+> **v0.7.0（2026-11）**：`proceedings.json` の区切りの種類 `aisatsu`（町長などの挨拶。hino-council-search #47）を読み、
+> 場面の言葉「挨拶」を足しました。`search_speeches` の `scene` で「挨拶」に絞り込め、挨拶の発言と区切りには種別 `aisatsu`
+> （開会の挨拶・閉会の挨拶・そのほかの挨拶）と、そのほかの挨拶で発言の頭にある「退任にあたりまして」などの字 `aisatsu_word` を返します。
+
 ## データソースと更新
 
 起動時に GitHub の raw から取得し、`~/.cache/hino-council-mcp` に24時間キャッシュする。
@@ -77,7 +81,7 @@ Claude Desktop の場合は `claude_desktop_config.json` に追加：
 | 発言索引 | hino-council-search `public/data/index-manifest.json`＋`index/<年>.json`（無ければ `index.json`） |
 | 審議構造・会議ページ対応（任意） | hino-council-search `public/data/{proceedings,meeting_pages}.json` |
 
-`proceedings.json` は会議録の議長の進行から切り出した場面（一般質問・議案質疑・委員長報告・討論・提案説明・採決結果）。
+`proceedings.json` は会議録の議長の進行から切り出した場面（挨拶・一般質問・議案質疑・委員長報告・討論・提案説明・採決結果）。
 取得できない場合（古いデータ・フォーク先など）は警告だけ出し、従来どおりの推定で動く。
 
 各リポジトリのデータが更新されれば、サーバー自体を更新しなくても

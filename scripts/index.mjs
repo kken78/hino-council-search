@@ -6,9 +6,9 @@ import { dirname, join } from "node:path";
 import { splitSpeeches, extractGian, extractGianFromToc, detectAgendaRef, guessKind, stripPageHeads, stripPara, speechText } from "./lib/speech.mjs";
 import { textKey, isTocPdf } from "./lib/keys.mjs";
 import { dateFromName } from "./lib/dates.mjs";
-import { parseDay } from "./lib/proceedings.mjs";
+import { parseDay, aisatsuSegment } from "./lib/proceedings.mjs";
 import { writeIndex } from "./lib/data.mjs";
-import { readLedger, applyLedger, readShitsugiLedger, applyShitsugiLedger } from "./lib/ledger.mjs";
+import { readLedger, applyLedger, readShitsugiLedger, applyShitsugiLedger, readAisatsuLedger, insertAisatsuLedger } from "./lib/ledger.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA = join(__dirname, "../public/data");
@@ -56,6 +56,8 @@ function run() {
   const meetings = JSON.parse(readFileSync(MEET, "utf8"));
   const ledger = readLedger(); // 一般質問の台帳（人が確認したもの。README「一般質問の構造の決まり」）
   const shitsugiLedger = readShitsugiLedger(); // 質疑の台帳（人が確認したもの。README「質疑の構造の決まり」）
+  const aisatsuLedger = readAisatsuLedger(); // 挨拶の名指しの表（依頼者が発言の ID を名指ししたもの。README の proceedings.json の aisatsu）
+  const aisatsuAdded = [], aisatsuErrors = [];
   let ledgerSegs = 0, ledgerQs = 0, shitsugiSegs = 0, shitsugiRows = 0;
   const index = [];
   const gian = {};
@@ -125,8 +127,19 @@ function run() {
       const n = x => parseInt(String(x.no).replace(/\D/g, ""), 10) || 0;
       return n(a) - n(b);
     });
-    // 審議構造（一般質問・議案質疑・委員長報告・討論・提案説明・採決）。gian には任意項目として要約を足す（既存項目は不変）。
-    const segments = days.flatMap(({ date, day }) => parseDay(day, { date, agenda }));
+    // 審議構造（挨拶・一般質問・議案質疑・委員長報告・討論・提案説明・採決）。gian には任意項目として要約を足す（既存項目は不変）。
+    // 会議の初日と最終日（挨拶の決まりに使う。日付が無いときは会議録の並び）
+    const dates = days.map((d) => d.date).filter(Boolean).sort();
+    const segments = days.flatMap(({ date, day }, i) => parseDay(day, {
+      date, agenda,
+      first: date ? date === dates[0] : i === 0,
+      last: date ? date === dates[dates.length - 1] : i === days.length - 1,
+    }));
+    // 挨拶の名指しの表の発言を、挨拶の区切りとして足す（ほかの区切りに入っている発言、決まりで拾われた発言は誤り）
+    {
+      const r = insertAisatsuLedger(segments, days, aisatsuLedger, (sp, a, o) => aisatsuSegment(sp, a, { ...o, pdf: null }));
+      aisatsuAdded.push(...r.added); aisatsuErrors.push(...r.errors);
+    }
     // 一般質問の区切りに台帳があれば、問いごとの構造（questions）・議長の注意（chair）を足し、方式と題を台帳から作る
     for (const s of segments) if (s.kind === "ippan" && applyLedger(s, ledger)) { ledgerSegs++; ledgerQs += s.questions.length; }
     // 質疑の区切りに台帳があれば、議案ごとの発言と答弁（parts）・議長の注意（chair）を足し、bills を台帳にそろえる
@@ -192,6 +205,14 @@ function run() {
     }
   }
 
+  // 挨拶の名指しの表の検査：索引に無い sid、ほかの区切りに入っている sid、決まりで拾われた sid があれば止める
+  for (const r of aisatsuLedger) if (!aisatsuAdded.includes(r.sid) && !aisatsuErrors.some((e) => e.startsWith(r.sid + "："))) aisatsuErrors.push(`${r.sid}：発言の索引にありません`);
+  if (aisatsuErrors.length) {
+    console.error(`挨拶の名指しの表（data/aisatsu.tsv）の誤り ${aisatsuErrors.length} 件。データを書かずに止めます。`);
+    for (const e of aisatsuErrors) console.error("  - " + e);
+    process.exit(1);
+  }
+
   mkdirSync(DATA, { recursive: true });
   const manifest = writeIndex(DATA, index);
   writeFileSync(join(DATA, "gian.json"), JSON.stringify(gian, null, 2));
@@ -209,9 +230,10 @@ function run() {
   console.log(`index: ${index.length} 発言 / ${indexedIds.size} 会議 / 発言者 ${speakers.size} 名（${manifest.shards.length} 年に分割）`);
   const segs = Object.values(proceedings).flatMap((p) => p.segments);
   const cnt = (k) => segs.filter((s) => s.kind === k).length;
-  console.log(`proceedings.json: 一般質問 ${cnt("ippan")} / 議案質疑 ${cnt("shitsugi")} / 委員長報告 ${cnt("report")} / 討論 ${cnt("debate")} / 提案説明 ${cnt("proposal")} / 採決 ${cnt("vote")}`);
+  console.log(`proceedings.json: 挨拶 ${cnt("aisatsu")}（開会 ${segs.filter((s) => s.aisatsu === "kaikai").length}・閉会 ${segs.filter((s) => s.aisatsu === "heikai").length}・そのほか ${segs.filter((s) => s.aisatsu === "hoka").length}） / 一般質問 ${cnt("ippan")} / 議案質疑 ${cnt("shitsugi")} / 委員長報告 ${cnt("report")} / 討論 ${cnt("debate")} / 提案説明 ${cnt("proposal")} / 採決 ${cnt("vote")}`);
   console.log(`  一般質問の台帳：${ledgerSegs} 区切り・${ledgerQs} 問（台帳の無い区切り ${cnt("ippan") - ledgerSegs}）`);
   console.log(`  質疑の台帳：${shitsugiSegs} 区切り・${shitsugiRows} 行（台帳の無い区切り ${cnt("shitsugi") - shitsugiSegs}）`);
+  console.log(`  挨拶の名指しの表：${aisatsuAdded.length} 区切り`);
   console.log(`  範囲上程の件名を前の会議の件名にした議案：${rangeFixed} 件`);
   console.log(`gian.json : 議案 ${Object.values(gian).reduce((s,g)=>s+g.agenda.length,0)} 件 / 一般質問者 ${Object.values(gian).reduce((s,g)=>s+g.ippan.length,0)} 名`);
 }

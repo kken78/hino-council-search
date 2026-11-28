@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { readIndex } from "./lib/data.mjs";
-import { readLedger, readShitsugiLedger, KINDS, ROUND_KINDS, STYLES, STYLE_SRC, TITLE_SRC, CONF, CHAIR_KINDS, SHITSUGI_KINDS, SHITSUGI_CHAIR_KINDS, SPECIAL_BILLS } from "./lib/ledger.mjs";
+import { readLedger, readShitsugiLedger, readAisatsuLedger, KINDS, ROUND_KINDS, STYLES, STYLE_SRC, TITLE_SRC, CONF, CHAIR_KINDS, SHITSUGI_KINDS, SHITSUGI_CHAIR_KINDS, SPECIAL_BILLS } from "./lib/ledger.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA = join(__dirname, "../public/data");
@@ -204,6 +204,25 @@ export function checkShitsugiLedger(proc, index, ledger, gian = null) {
   return { errors, waiting, notInGian, stats };
 }
 
+// 挨拶の名指しの表（data/aisatsu.tsv）：どの行も、発言の索引にあり、proceedings.json に aisatsuLedger の付いた同じ種別の区切りとしてあること。
+// 逆に、aisatsuLedger の付いた区切りが表にあること
+export function checkAisatsuLedger(proc, index, rows) {
+  const errors = [];
+  const bySid = new Set(index.map((e) => e.sid));
+  const segs = new Map();
+  for (const m in proc) for (const s of proc[m].segments) if (s.kind === "aisatsu" && s.aisatsuLedger) segs.set(s.from, s);
+  for (const r of rows) {
+    const at = `aisatsu.tsv ${r._line}行目（${r.sid}）`;
+    if (!bySid.has(r.sid)) errors.push({ kind: "索引に無い", msg: `${at}：発言の索引にありません` });
+    const s = segs.get(r.sid);
+    if (!s) errors.push({ kind: "区切りが無い", msg: `${at}：proceedings.json に名指しの挨拶の区切りがありません（npm run index）` });
+    else if (s.aisatsu !== r.aisatsu || s.to !== r.sid) errors.push({ kind: "区切りが違う", msg: `${at}：区切りの種別・範囲が表と違います（${s.aisatsu}、${s.from}〜${s.to}）` });
+  }
+  const inTable = new Set(rows.map((r) => r.sid));
+  for (const from of segs.keys()) if (!inTable.has(from)) errors.push({ kind: "表に無い", msg: `${from}：aisatsuLedger の付いた区切りが表にありません` });
+  return { errors, stats: { rows: rows.length, segments: segs.size } };
+}
+
 function report(title, errors) {
   if (!errors.length) { console.log(`${title}の検査：問題なし`); return 0; }
   const by = new Map();
@@ -246,6 +265,11 @@ function run() {
   console.log(`  gian.json のその会議の議案に無い bill：${S.notInGian.length} 行（エラーにはしない。前の会議の議案のことがある）`);
   for (const x of S.notInGian) console.log(`    - ${x.mid} ${x.from} ${x.member} ${x.date} ${x.bill}（${x.line}行目）`);
   bad += report("質疑の台帳", S.errors);
+
+  // 挨拶の名指しの表
+  const A = checkAisatsuLedger(proc, index, readAisatsuLedger());
+  console.log(`挨拶の名指しの表：${A.stats.rows} 行／名指しの挨拶の区切り ${A.stats.segments}`);
+  bad += report("挨拶の名指しの表", A.errors);
 
   if (bad) process.exitCode = 1;
 }
