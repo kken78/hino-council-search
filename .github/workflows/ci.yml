@@ -2,6 +2,7 @@ name: ci
 # PR・push のたびに、解析器のテスト・審議構造の精度チェック・MCP の構文・本番ビルドを確認する。
 # 外部パッケージ不要（Node 標準のみ）。文字の大きさの実寸の検査だけ、Playwright を作業用の場所に入れる（package.json は増やさない）。
 # あわせて、hino-portal の shared/ の文字の大きさの検査（静的検査と、幅 360px と 1024px での実寸）を走らせる。
+# 更新情報の行（updates.tsv）の形も、hino-portal の tools/updates.py --lint で確かめる。
 on:
   pull_request:
   push:
@@ -31,6 +32,10 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/kken78/hino-portal.git /tmp/hino-portal
           python3 /tmp/hino-portal/shared/check.py --gikai dist/online/index.html dist/*.html
+
+      # 更新情報の行の書き方は hino-portal DESIGN.md 2.6
+      - name: 更新情報の行（updates.tsv）の形（hino-portal の tools/updates.py --lint）
+        run: python3 /tmp/hino-portal/tools/updates.py --lint updates.tsv
 
       # 実寸の検査はデータを埋め込んだオフライン版で行う（オンライン版は file:// ではデータを読み込めない）
       - name: 実ブラウザでの文字の大きさと横のはみ出し（hino-portal の shared/check_mobile.mjs）
