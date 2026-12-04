@@ -189,6 +189,7 @@ gikai-search/
 ├─ README.md / DEV_NOTES.md                # 仕様 / 実装・運用メモ
 ├─ DESIGN.md                              # 画面の設計の決定の記録（ADR）
 ├─ package.json / LICENSE / LICENSE-DATA.md / .gitignore
+├─ updates.tsv                            # ポータルのトップの「更新情報」に出す行（hino-portal DESIGN.md 2.6）
 ├─ site.config.json                       # 自治体ごとの設定（巡回先・ページ形式・表題・出典など。他自治体は FORK.md）
 ├─ FORK.md                                # 他の自治体で使う手順
 ├─ .github/workflows/build-deploy.yml      # push時ビルド＆Pagesデプロイ（build.mjs のみ）
@@ -199,6 +200,7 @@ gikai-search/
 │  ├─ index.mjs          # 発言分割・議案抽出・審議構造 → index/gian/proceedings、toc更新
 │  ├─ link-bulletin.mjs  # 議会だより(council-dashboard)の一般質問見出しを proceedings/gian へ結びつけ
 │  ├─ check-proceedings.mjs # 審議構造の精度レポート（＋公開データのファイルサイズ）
+│  ├─ updates-row.mjs    # 新しい会議を取り込んだとき、updates.tsv に更新情報の行を足す（update-data が実行）
 │  ├─ check-ledger.mjs   # 一般質問と質疑の台帳の検査（npm run check:ledger）
 │  ├─ ledger-draft.mjs   # 台帳に無い一般質問・質疑の区切りの下書き（npm run ledger:draft。質疑は -- --kind shitsugi）
 │  ├─ test/              # 解析器の回帰テスト（npm test）
@@ -219,6 +221,7 @@ gikai-search/
 │     ├─ data.mjs        # 発言索引の読み書き（年別ファイル＋目録。分割前の index.json も読める）
 │     ├─ site.mjs        # site.config.json の読み込み・テンプレートへの差し込み
 │     ├─ keys.mjs        # テキストキャッシュのキー生成
+│     ├─ updates.mjs     # 更新情報の行（新しい会議の判定と文）
 │     └─ fetchx.mjs      # 取得層（native fetch+cheerio / offlineキャッシュ）
 ├─ dict/                                   # 辞書（手で育てる）
 │  ├─ yomi.json / synonyms.json / variants.json

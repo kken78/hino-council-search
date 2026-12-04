@@ -2,6 +2,8 @@ name: update-data
 # 週1回（月曜 6:00 JST）、自治体サイトの会議録一覧（site.config.json）を巡回し、新しい会議・PDFがあれば取り込んで PR を作る。
 # 公開（build-deploy）とは別ジョブ：巡回に失敗しても公開中のサイトには影響しない。
 # PR は人が確認してからマージする（マージすると build-deploy が公開を更新する）。
+# 新しい会議の会議録を取り込んだときは、scripts/updates-row.mjs が updates.tsv の先頭に更新情報の行（date は空）を足す
+# （hino-portal DESIGN.md 2.6）。PDF の追加やリンク先の更新だけのときは足さない。
 # 必要な設定：Settings → Actions → General → Workflow permissions の
 #   「Allow GitHub Actions to create and approve pull requests」をオン。
 # 注意：GITHUB_TOKEN で作った PR では他のワークフロー（ci）が自動では動かない。PR 本文に精度レポートを載せている。
@@ -72,13 +74,14 @@ jobs:
               .map((m) => "- " + m.name + "（" + m.id + "・PDF " + m.pdfs.length + "件" + (old.has(m.id) ? "・PDF追加" : "・新規") + "）");
             console.log(lines.join("\n") || "- （会議一覧の更新のみ）");
           ')
+          ROW=$(node scripts/updates-row.mjs)
           PREFIX=""
           if [ "${{ steps.report.outputs.sid }}" = "ng" ]; then PREFIX="【sid要確認】"; fi
           TITLE="${PREFIX}data: 会議録の自動取り込み（$(date -u +%Y-%m-%d)）"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B "$BRANCH"
-          git add public/data data/text
+          git add public/data data/text updates.tsv
           git commit -m "data: 会議録の自動取り込み（$(date -u +%Y-%m-%d)）" -m "$NEW"
           git push --force origin "$BRANCH"
           {
@@ -86,6 +89,11 @@ jobs:
             echo "自治体サイトの会議録一覧を巡回し、次の会議を取り込みました。"
             echo
             echo "$NEW"
+            echo
+            echo "## 更新情報の行（updates.tsv）"
+            echo "$ROW"
+            echo
+            echo "足した行の会議の名前が、上の取り込んだ会議と合っているかを確かめてください。PDF の追加だけの会議を載せるときは、行を手で足してください（hino-portal DESIGN.md 2.6）。"
             echo
             echo "## 精度レポート（scripts/check-proceedings.mjs）"
             echo '```'
