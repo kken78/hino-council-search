@@ -204,7 +204,7 @@ gikai-search/
 │  ├─ crawl-pages.mjs    # 「本会議のご案内」(32-3-5)巡回 → meeting_pages.json
 │  ├─ extract.mjs        # PDF → テキスト（pdfjs, data/text にキャッシュ）
 │  ├─ index.mjs          # 発言分割・議案抽出・審議構造 → index/gian/proceedings、toc更新
-│  ├─ link-bulletin.mjs  # 議会だより(council-dashboard)の一般質問見出しを proceedings/gian へ結びつけ
+│  ├─ link-bulletin.mjs  # 議会だより(council-dashboard)の一般質問見出しを proceedings/gian へ結びつけ（台帳のある区切りは data/ippan-bulletin.tsv で結ぶ。--check で照合だけ、--draft で表の行の案）
 │  ├─ check-proceedings.mjs # 審議構造の精度レポート（＋公開データのファイルサイズ）
 │  ├─ updates-row.mjs    # 新しい会議を取り込んだとき、updates.tsv に更新情報の行を足す（update-data が実行）
 │  ├─ check-ledger.mjs   # 一般質問と質疑の台帳の検査（npm run check:ledger）
@@ -235,6 +235,7 @@ gikai-search/
 ├─ data/                                   # 中間生成物（.gitignore: pdf/ と cache/。text/ はコミット可）
 │  ├─ ippan.tsv          # 一般質問の台帳（人が確認したもの。1行＝1つの問い）
 │  ├─ ippan-chair.tsv    # 一般質問の議長の注意（回数・通告外）
+│  ├─ ippan-bulletin.tsv # 議会だよりの問いと一般質問の台帳の問いの対応の表
 │  ├─ shitsugi.tsv       # 質疑の台帳（人が確認したもの。1行＝1人の議員の1つの議案への質疑）
 │  ├─ shitsugi-chair.tsv # 質疑の議長の注意（回数・範囲）
 │  ├─ aisatsu.tsv        # 決まりの字に合わない挨拶の名指しの表
@@ -376,9 +377,9 @@ gikai-search/
 >   "ledger": true
 >   ```
 >   位置は `turns` と同じく from からの相対位置。`start` と `items` は `[相対位置, 段落の番号]`。列の意味は下の「data/ippan.tsv」。`note` は入れない（台帳にある）。
-> - `topics`（台帳のある区切り）：台帳の題 `{n, title, src: title_src}`（題の無い問いは入れない）。議会だよりと同じ題の問いには `theme`・`issue` を足す（`link-bulletin.mjs`。議会だよりの問いの順が発言の順と違う号があるので、問番号ではなく題で合わせる）。
+> - `topics`（台帳のある区切り）：台帳の題 `{n, title, src: title_src}`（題の無い問いは入れない）。議会だよりの問いと対応の表（`data/ippan-bulletin.tsv`）で結んだ問いには `theme`・`issue` を足す（`link-bulletin.mjs`。題の字では結ばない）。
 > - `topics`（台帳の無い区切り）：`src:"minutes"` は答弁冒頭（「〇〇についてご質問を頂きました」）からの推定、`src:"bulletin"` は議会だより（council-dashboard）の見出しと11分類（`link-bulletin.mjs` が付与）。
-> - `qalign`：議会だよりの各質問が始まる議員発言 `[[質問番号, from からの相対位置], …]`。台帳のある区切りでは、議会だよりの問いと同じ題の台帳の問いの `start` から作る（全問そろう）。台帳の無い区切りでは `link-bulletin.mjs` が題名・問の本文と発言の文字の重なりで推定する（確信度の低い質問は含めない）。全質問がそろう一般質問では、やりとり表示・MCP の「質問／再質問」の番号をこれに合わせる。議会だよりダッシュボードの「会議録のやりとりを見る」も、この位置を強調して開く。
+> - `qalign`：議会だよりの各質問が始まる議員発言 `[[質問番号, from からの相対位置], …]`。台帳のある区切りでは、対応の表（`data/ippan-bulletin.tsv`）で結んだ台帳の問いの `start` から作る（全問そろう）。台帳の無い区切りでは `link-bulletin.mjs` が題名・問の本文と発言の文字の重なりで推定する（確信度の低い質問は含めない）。全質問がそろう一般質問では、やりとり表示・MCP の「質問／再質問」の番号をこれに合わせる。議会だよりダッシュボードの「会議録のやりとりを見る」も、この位置を強調して開く。
 > - `stance`：討論で本人が表明した立場（反対／賛成）。「委員長報告の不採択に反対」のような場合も表明どおり記録する。
 > - `parts`・`chair`・`ledger`（議案質疑）：質疑の台帳（`data/shitsugi.tsv`・`data/shitsugi-chair.tsv`）のある区切りにだけ付く（index.mjs が足す）。台帳のある区切りの `bills` は、台帳の bill のうち `議題外`・`不明` を除いたもの（台帳の順。機械の値は使わない）。`turns`（機械）は台帳があっても残す。
 >   ```jsonc
@@ -417,6 +418,25 @@ gikai-search/
 
 見出し行つきの TSV。列は `sid`（議長の発言）、`kind`（`rounds`＝回数の注意、`notice`＝通告外の注意）、`about`（その区切りの from）、`text`（発言の頭80字）。
 
+### data/ippan-bulletin.tsv（議会だよりの問いとの対応の表）
+
+見出し行つきの TSV。1行が、議会だより（council-dashboard の `docs/data/questions.json`）の1つの問いと、一般質問の台帳の1つの問いの対応。人が確認したもので、`link-bulletin.mjs` は台帳のある区切りで、この表で結んだ問いにだけ議会だよりの分類（`topics` の `theme`・`issue`）と位置（`qalign`）を付ける。題の字では結ばない（2026-12-12 の決定 A-8。council-dashboard が題を紙面の字に直しても結び付きが外れないようにするため）。
+
+| 列 | 中身 |
+|---|---|
+| issue | 議会だよりの号 |
+| member | 議員名（議会だよりの字。照合のときは正規化して空白を除く） |
+| q_num | 議会だよりの問番号 |
+| from | 台帳の区切りの最初の発言の sid（`data/ippan.tsv` の from） |
+| n | 台帳の問番号（`data/ippan.tsv` の n） |
+| note | 確認の根拠（題の字が台帳と議会だよりで違う問いなど。空のことがある） |
+
+- 議会だよりの問い（issue・member・q_num）と台帳の問い（from・n）は、どちらも表に1回だけ出る。
+- 台帳で題を議会だよりから取った問い（`title_src` が `bulletin`）は、すべて表に対応がある。表の行の台帳の問いは `title_src` が `bulletin`。`npm run check:ledger` が台帳に照らして確かめる。
+- 表の行の議会だよりの問いが議会だよりのデータに無いとき、号の会議と区切りの会議が違うときは、`link-bulletin.mjs` はデータを書かずに終了コード 1 で止まる。`node scripts/link-bulletin.mjs --check` は照合だけを行う（CI でも行う）。
+- 表に無い議会だよりの問いには、分類と位置を付けない（`link-bulletin.mjs` が件数と一覧を出す）。表の行の案は `npm run link-bulletin -- --draft --out <ファイル>` で作る。案は題の字の一致によるもので、題の合う問いが無ければ n を空にする。案は表に書かず、人が会議録で確かめてから表に足す。
+- 初めの中身（326行）は、2026-12-12 に、題の字の一致で結んでいたときのコミット済みの結び付き（council-dashboard の 2026-11-29 の題の直しの前の `questions.json` で作り直すと、`proceedings.json`・`gian.json` がコミット済みのものと同じになる）から作った。2026-11-29 に題が直った4問（第26号 川東昭男 2、第28号 髙橋源三郎 2、第29号 加藤和幸 2、第32号 柚木記久雄 2）は、台帳の問いの最初の段落と議会だよりの題を並べて同じ問いであることを確かめ、根拠を note に書いた。
+
 ### 一般質問の構造の決まり
 
 2026-11-07 に決めたもの。台帳（`data/ippan.tsv`・`data/ippan-chair.tsv`）はこの決まりで作る。
@@ -434,7 +454,9 @@ gikai-search/
    2. `npm run ledger:draft -- --out <ファイル>`（台帳に無い区切りの下書き。conf は `下書き`）
    3. 人が下書きを確かめて直し、conf を `高`／`中`／`低` にして、`data/ippan.tsv` に足す（議長の注意は `data/ippan-chair.tsv` に足す）
    4. `npm run check:ledger`（台帳の検査。問題があれば件数と該当を出して終了コード 1。台帳の無い区切りは「下書き待ち」として数える）
-   5. `npm run index`（台帳を proceedings.json に通す）。続けて `npm run link-bulletin`・`npm run highlights`・`npm run check`
+   5. `npm run index`（台帳を proceedings.json に通す）
+   6. 議会だよりの号が入っていれば、`npm run link-bulletin -- --draft --out <ファイル>`（議会だよりの問いとの対応の表の案）。人が案を確かめて n を決め、`data/ippan-bulletin.tsv` に足す。題を議会だよりから取った問いは `title_src` を `bulletin` にする
+   7. `npm run check:ledger`。続けて `npm run link-bulletin`・`npm run highlights`・`npm run check`
 
 台帳の無い区切りは、画面に「構造は機械の推定です」と出し、MCP は `structure: "推定"` を付けて返す。
 
@@ -760,7 +782,7 @@ npm install
 npm run crawl       # public/data/meetings.json
 npm run extract     # data/text/*.txt（PDFキャッシュ）
 npm run index       # public/data/index/<年>.json＋index-manifest.json, gian.json, proceedings.json（一般質問の台帳 data/ippan.tsv を通す）
-npm run link-bulletin  # 議会だよりの見出し・分類を一般質問へ結びつける（要ネット）
+npm run link-bulletin  # 議会だよりの見出し・分類を一般質問へ結びつける（要ネット。台帳のある区切りは data/ippan-bulletin.tsv で結ぶ）
 npm run check:ledger   # 一般質問と質疑の台帳の検査（台帳に無い区切りがあれば npm run ledger:draft で下書きを作る。「一般質問の構造の決まり」「質疑の構造の決まり」）
 
 # 2) 任意：注目テーマ・AI付与・埋め込み・会議ページ対応表
@@ -878,7 +900,7 @@ jobs:
 - 令和8年9月定例会議の会議録は、まだ入っていない（council-dashboard には議会だより第37号〔令和8年9月定例会議〕が入っている）。町のサイトに公開されているかは確認していない。
 - 週1回の自動の取り込み（`update-data.yml`）は、台帳を作らない（`ledger:draft` と `check:ledger` を行わない）。新しい会議が入ると、その会議の一般質問と質疑は、台帳の無い区切り（画面は「構造は機械の推定です」、MCP は `structure: "推定"`）として公開される。台帳を作るのは人の作業（「一般質問の構造の決まり」9、「質疑の構造の決まり」7）。
 - 一般質問の台帳（`data/ippan.tsv`）と質疑の台帳（`data/shitsugi.tsv`）は「人が確認したもの」としているが、だれがどのように確認したかの記録は、リポジトリに無い（台帳を作ったコミット 8eae238・1377761 の本文は1行）。質疑の台帳の 2026-11-28〜29 の直しの経緯は、コミット 5b0910f・493b21d の本文にある。
-- 一般質問の台帳の題のうち、議会だよりから取った題（`title_src` が `bulletin` の326行）の4行が、council-dashboard の main の `docs/data/questions.json` の題と字が合わない。台帳は「南比良」「“創造と進取の気象”」「路線広断念」「町用タブレット」、議会だよりは「南比線」「〝創造と進取の気象〟」「路線化断念」「町代用タブレット」（0000007562_20231213_0167 川東昭男 2、0000007924_20240614_0003 髙橋源三郎 2、0000008116_20240917_0029 加藤和幸 2、0000008489_20250613_0097 柚木記久雄 2）。議会だよりとの結び付けは題の字の一致によるので、いまの council-dashboard の main で `link-bulletin.mjs` を動かし直すと、この4問の議会だよりの分類（`topics` の `theme`）と位置（`qalign`）が `proceedings.json` と `gian.json` から外れる（2026-12-11 に手元で動かして確認し、データは戻した）。
+- 一般質問の台帳の題のうち、議会だよりから取った題（`title_src` が `bulletin` の326行）の4行が、council-dashboard の main の `docs/data/questions.json` の題と字が合わない。台帳は「南比良」「“創造と進取の気象”」「路線広断念」「町用タブレット」、議会だよりは「南比線」「〝創造と進取の気象〟」「路線化断念」「町代用タブレット」（0000007562_20231213_0167 川東昭男 2、0000007924_20240614_0003 髙橋源三郎 2、0000008116_20240917_0029 加藤和幸 2、0000008489_20250613_0097 柚木記久雄 2）。2026-12-12 に、議会だよりとの結び付けを題の字の一致から対応の表（`data/ippan-bulletin.tsv`）に替えたので、`link-bulletin.mjs` を動かし直しても、この4問の分類と位置は外れない。台帳の題の字を議会だよりの字に合わせるかは決めていない（台帳の題は hino-context が読む）。
 
 ---
 
