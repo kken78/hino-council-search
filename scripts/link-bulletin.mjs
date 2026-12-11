@@ -6,15 +6,22 @@
 // あわせて、議会だよりの各質問（題名＋問の本文）が会議録のどの議員発言に当たるかを推定し、
 // 一般質問の場面に qalign: [[質問番号, from からの相対位置], …] として付ける（確信度が低い質問は付けない）。
 // 一般質問の台帳（data/ippan.tsv）のある区切りでは、題と位置は台帳を正とする：
-//   topics は index.mjs が台帳から作ったものを使い、議会だよりの題と同じ題の問いに theme と issue を足す
-//   （議会だよりの問いの順が発言の順と違う号があるので、問番号ではなく題で合わせる）。
-//   qalign は、議会だよりの各問いと同じ題の台帳の問いの start から作る（文字の重なりによる推定は使わない）。
+//   議会だよりの問い（号・議員・問番号）と台帳の問い（from・n）は、対応の表（data/ippan-bulletin.tsv）で結ぶ（題の字では結ばない）。
+//   topics は index.mjs が台帳から作ったものを使い、表で結んだ問いに theme と issue を足す。
+//   qalign は、表で結んだ台帳の問いの start から作る（文字の重なりによる推定は使わない）。
+//   表が議会だよりのデータと合わない（問いが無い、会議が違う）ときは、何も書かずに終了コード 1。
+//   表に無い議会だよりの問いは件数と一覧を出す（分類と位置は付けない）。表の行の案は --draft で作る。
+// 使い方: node scripts/link-bulletin.mjs [--check | --draft [--out <ファイル>]]
+//   --check：表を議会だよりのデータに照らすだけ（ファイルを書かない。取得に失敗したら終了コード 1）
+//   --draft：表に無い問いの、表の行の案（題の字の一致による）を出す（data/・public/data/ は書かない。--out が無ければ標準出力）
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { buildNormStr } from "./lib/normalize.mjs";
 import { readIndex } from "./lib/data.mjs";
 import { SITE } from "./lib/site.mjs";
+import { readLedger } from "./lib/ledger.mjs";
+import { readBulletinTable, bulletinKey, checkBulletinTableAgainst, applyBulletinTable, draftBulletinRows, bulletinTableTsv, BULLETIN_TABLE_FILE } from "./lib/bulletin-table.mjs";
 
 // ── 議会だよりの質問 → 会議録の議員発言の位置合わせ ──
 // 文字の2-gramで「質問の題名＋問の本文の冒頭」が発言の冒頭600字にどれだけ現れるか（被覆率）を測り、
@@ -62,11 +69,18 @@ async function load() {
   return r.json();
 }
 
+const argv = process.argv.slice(2);
+const MODE = argv.includes("--check") ? "check" : argv.includes("--draft") ? "draft" : "write";
+const OUT = argv.includes("--out") ? argv[argv.indexOf("--out") + 1] : null;
+
 async function run() {
-  if (!SRC) { console.log("site.config.json に bulletin.questions_url が無いため、議会だよりとの結びつけは行いません。"); return; }
+  if (!SRC) { console.log("site.config.json に bulletin.questions_url が無いため、議会だよりとの結びつけは行いません。"); if (MODE !== "write") process.exitCode = 1; return; }
   let dash;
   try { dash = await load(); }
-  catch (e) { console.warn(`議会だよりの取得に失敗したため結びつけを省略します（${SRC}: ${e.message}）`); return; }
+  catch (e) {
+    if (MODE !== "write") { console.error(`議会だよりの取得に失敗しました（${SRC}: ${e.message}）`); process.exitCode = 1; return; }
+    console.warn(`議会だよりの取得に失敗したため結びつけを省略します（${SRC}: ${e.message}）`); return;
+  }
   const questions = dash.questions || [];
   const proc = J("proceedings.json"), gian = J("gian.json"), meetings = J("meetings.json");
   const pages = existsSync(join(DATA, "meeting_pages.json")) ? J("meeting_pages.json") : {};
@@ -76,36 +90,59 @@ async function run() {
   const textBySid = new Map(readIndex(DATA).map((e) => [e.sid, (e.text || "").replace(/\n/g, "")])); // 段落の改行は照合に使わない
 
   // 会議ID → 議員 → 質問（q_num 順）
-  const groups = new Map();
+  const groups = new Map(), qByKey = new Map();
   let unresolved = 0;
   for (const q of questions) {
     const raw = ((q.minutes || "").match(/(\d{10})/) || [])[1];
     const mid = ids.has(raw) ? raw : byPage.get(raw);
+    qByKey.set(bulletinKey(q.issue, q.member, q.q_num), { ...q, _mid: mid || null });
     if (!mid) { unresolved++; continue; }
     const key = mid + "|" + nm(q.member);
     (groups.get(key) || groups.set(key, []).get(key)).push(q);
   }
 
-  let linked = 0, aligned = 0, ledgerLinked = 0, ledgerAligned = 0, ledgerNoTitle = [];
-  const sqT = (x) => String(x || "").normalize("NFKC").replace(/[\s　]/g, "");
+  // 対応の表を議会だよりのデータに照らす
+  const table = readBulletinTable();
+  const midOf = new Map();
+  for (const [mid, { segments }] of Object.entries(proc)) for (const s of segments) if (s.kind === "ippan") midOf.set(s.from, mid);
+  const tErr = checkBulletinTableAgainst(table, qByKey, (from) => midOf.get(from));
+  const say = MODE === "draft" ? console.error : console.log; // --draft の標準出力は案の TSV だけにする
+  say(`対応の表（data/${BULLETIN_TABLE_FILE}）：${table.length} 行`);
+  if (tErr.length) {
+    say(`対応の表の検査：問題 ${tErr.length} 件（ファイルは書きません）`);
+    for (const e of tErr) say(`  - ${e.kind}：${e.msg}`);
+    process.exitCode = 1;
+    return;
+  }
+  const tableByFrom = new Map();
+  for (const r of table) (tableByFrom.get(r.from) || tableByFrom.set(r.from, []).get(r.from)).push(r);
+  const inTable = new Set(table.map((r) => bulletinKey(r.issue, r.member, r.q_num)));
+
+  if (MODE === "draft") {
+    const ledger = readLedger(), rows = [];
+    for (const [mid, { segments }] of Object.entries(proc)) for (const s of segments) {
+      if (s.kind !== "ippan" || !s.ledger) continue;
+      const qs = groups.get(mid + "|" + nm(s.member)) || [];
+      rows.push(...draftBulletinRows(s, qs, ledger.byFrom.get(s.from) || [], inTable));
+    }
+    const text = bulletinTableTsv(rows);
+    if (OUT) { writeFileSync(OUT, text); console.log(`表に無い議会だよりの問い ${rows.length} 問の案を ${OUT} に書きました（題の合わないもの ${rows.filter((r) => r.n === "").length} 問）`); }
+    else process.stdout.write(text);
+    return;
+  }
+  if (MODE === "check") { console.log("対応の表の検査：問題なし"); return; }
+
+  let linked = 0, aligned = 0, ledgerLinked = 0, ledgerAligned = 0, notInTable = [];
   for (const [mid, { segments }] of Object.entries(proc)) {
     for (const s of segments) {
       if (s.kind !== "ippan") continue;
       delete s.qalign;
       const qs = (groups.get(mid + "|" + nm(s.member)) || []).sort((a, b) => a.q_num - b.q_num);
       if (s.ledger) {
-        // 台帳のある区切り：topics は台帳のもの。再実行しても重複しないよう、前に足した theme・issue を外してから足す
-        s.topics = (s.topics || []).map(({ theme, issue, ...t }) => t);
+        // 台帳のある区切り：topics は台帳のもの。対応の表で結んだ問いに theme・issue と位置を付ける（前に足したものは外してから）
+        const qa = applyBulletinTable(s, tableByFrom.get(s.from) || [], qByKey);
         if (!qs.length) continue;
-        const qa = [];
-        for (const q of qs) {
-          const t = s.topics.find((x) => sqT(x.title) === sqT(q.title));
-          if (!t) { ledgerNoTitle.push(`${s.from} 議会だより第${q.q_num}問「${q.title}」`); continue; }
-          if (q.theme) t.theme = q.theme;
-          t.issue = q.issue;
-          const qn = s.questions.find((x) => x.n === t.n);
-          if (qn && qn.start) qa.push([q.q_num, qn.start[0]]);
-        }
+        for (const q of qs) if (!inTable.has(bulletinKey(q.issue, q.member, q.q_num))) notInTable.push(`${s.from} 第${q.issue}号 ${q.member} 第${q.q_num}問「${q.title}」`);
         if (qa.length) { s.qalign = qa; aligned += qa.length; ledgerAligned += qa.length; }
         ledgerLinked++;
       } else {
@@ -131,8 +168,8 @@ async function run() {
   });
   console.log(`議会だより：${questions.length} 問 → 一般質問 ${linked} 件に見出しを結びつけ（会議ID不明 ${unresolved} 問／会議録側に該当なし ${unmatched.length} 人）`);
   console.log(`  質問ごとの位置合わせ：${aligned} 問（うち台帳の start から ${ledgerAligned} 問。台帳の無い区切りでは確信度の低い質問は付けない）`);
-  console.log(`  台帳のある区切り：${ledgerLinked} 件（議会だよりの問いと同じ題が台帳に無いもの ${ledgerNoTitle.length} 問）`);
-  if (ledgerNoTitle.length) console.log("  台帳に同じ題が無い: " + ledgerNoTitle.join("、"));
+  console.log(`  台帳のある区切り：${ledgerLinked} 件（議会だよりの問いのうち対応の表に無いもの ${notInTable.length} 問。案は npm run link-bulletin -- --draft）`);
+  if (notInTable.length) console.log("  対応の表に無い: " + notInTable.join("、"));
   if (unmatched.length) console.log("  該当なし: " + unmatched.join(", "));
 }
 run();
