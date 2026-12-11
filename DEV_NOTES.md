@@ -3,6 +3,8 @@
 README.md の仕様に沿って実装したリポジトリです。仕様本文は README.md を参照。
 ここでは実装上の補足と、本デモ（2会議でのend-to-end）について記載します。
 
+> 下の「このデモ（サンドボックス）について」と「生成結果（デモ）」は、初めのデモ（2会議・99発言）の記録です。2026-12-11 の時点のデータは68会議・32,272発言です（README「実装状況」）。
+
 ## 構成
 - `scripts/lib/normalize.mjs` … NFKC＋異体字＋空白除去＋小文字化（buildNorm/normTerm）
 - `scripts/lib/eras.mjs` … 元号⇔西暦、漢数字対応、年表現の相互展開（expandYear/yearVariants）

@@ -66,10 +66,10 @@
 - 一般質問の台帳：467区切り・964問のすべてについて、問いの境目・発言の種類・方式・題を人が確認した台帳（`data/ippan.tsv`・`data/ippan-chair.tsv`）を持ち、画面と MCP はこれから作る。機械の推定は、台帳に無い区切りの下書き（`npm run ledger:draft`）にだけ使う。
 - 質疑の台帳：520区切り・1,104行のすべてについて、議案ごとの発言・回・答弁を人が確認した台帳（`data/shitsugi.tsv`・`data/shitsugi-chair.tsv`）を持ち、画面と MCP はこれから作る。機械の推定は、台帳に無い区切りの下書き（`npm run ledger:draft -- --kind shitsugi`）にだけ使う。
 
-**データ状況（本番・フル取り込み済み）**
-- 目次カタログ：**66会議（2017〜2026）**。
-- 全文索引：**全66会議・約31,263発言・議案約1,175件・一般質問者421名**。
-- 追加取り込みは `npm run crawl && npm run extract && npm run index` を実行すれば自動拡大します（巡回は元の会議録一覧を辿ります）。
+**データ状況（本番・フル取り込み済み。main のデータを 2026-12-11 に数えた）**
+- 目次カタログ：**68会議（2017〜2026）**。定例会38・臨時会30。PDF 269本。
+- 全文索引：**全68会議・32,272発言・議案1,229件・一般質問者467名**。
+- 追加取り込みは `npm run crawl && npm run extract && npm run index` を実行すれば自動拡大します（巡回は元の会議録一覧を辿ります）。週1回、`update-data.yml` が同じ取り込みを GitHub Actions で行い、PR を作ります（§11）。取り込みの状況と残りの作業は §12 の「取り込みの状況と残りの作業」。
 
 > 補足：取得層 `scripts/lib/fetchx.mjs` は本番ではネイティブ fetch + cheerio。ネット制限環境では `HINO_OFFLINE=1` で `data/cache/` の事前取得データから動作します（詳細は `DEV_NOTES.md`）。
 
@@ -176,6 +176,7 @@
         └────────────────────────────────────────────────────────────────────────────┘
 ```
 
+- 図の「ビルド（ローカル）」の巡回から索引まで（1〜3・6・7）は、手元のほかに、`.github/workflows/update-data.yml` が毎週月曜 6:00（日本時間）に GitHub Actions で行い、新しい会議があれば PR を作る（DEPLOY.md 4-A）。この自動の取り込みは、一般質問と質疑の台帳の下書き（`ledger:draft`）と検査（`check:ledger`）を行わない。
 - データ規模の目安：日野町議会の会議録は全文でも数百万字程度。**索引が 200,000 トークン（約500ページ）未満**ならRAGなしで「全文をそのままLLMに渡す」運用も可能（プロンプトキャッシュ併用）。本件はこの範囲に収まる見込み。
 - `norm` 事前計算の分離：リポジトリの `index.json` は `norm` 無しで軽量に保ち、`build.mjs`／`build-preview.mjs` が配布物（online/offline/preview）にだけ `norm` を注入する。これにより「履歴を軽く保ちつつ、初回検索は即応答」を両立する。
 - セマンティック検索はGitHub Pages前提のため、**ブラウザ内埋め込み（transformers.js + 多言語E5）**を主構成とし、クエリもブラウザで埋め込む。より高品質を求める場合は **Voyage AI**（Anthropic推奨）をビルド時のドキュメント埋め込みに用い、クエリ埋め込みのみ軽量プロキシ（Cloudflare Workers 等）で行う構成にする。
@@ -193,6 +194,11 @@ gikai-search/
 ├─ site.config.json                       # 自治体ごとの設定（巡回先・ページ形式・表題・出典など。他自治体は FORK.md）
 ├─ FORK.md                                # 他の自治体で使う手順
 ├─ .github/workflows/build-deploy.yml      # push時ビルド＆Pagesデプロイ（build.mjs のみ）
+├─ .github/workflows/ci.yml                # PR・push時のテスト・精度レポート・ビルド・hino-portal の共通の検査
+├─ .github/workflows/update-data.yml       # 週1回（月曜 6:00 JST）の会議録の自動の取り込み（PR を作る）
+├─ .github/workflows/keepalive.yml         # 定期実行が止まらないようにする（毎月1日）
+├─ .github/dependabot.yml                  # npm と Actions の版の更新の PR（毎月）
+├─ mcp/                                    # MCP サーバー（議会だより×会議録の横断参照。mcp/README.md）
 ├─ scripts/                                # ビルドパイプライン（Node ESM）
 │  ├─ crawl.mjs          # 巡回 → meetings.json ＋ toc.json
 │  ├─ crawl-pages.mjs    # 「本会議のご案内」(32-3-5)巡回 → meeting_pages.json
@@ -231,6 +237,7 @@ gikai-search/
 │  ├─ ippan-chair.tsv    # 一般質問の議長の注意（回数・通告外）
 │  ├─ shitsugi.tsv       # 質疑の台帳（人が確認したもの。1行＝1人の議員の1つの議案への質疑）
 │  ├─ shitsugi-chair.tsv # 質疑の議長の注意（回数・範囲）
+│  ├─ aisatsu.tsv        # 決まりの字に合わない挨拶の名指しの表
 │  ├─ pdf/               # ダウンロードPDF（キャッシュ・.gitignore）
 │  ├─ text/              # 抽出テキスト（コミット可）
 │  └─ cache/             # offline用ページキャッシュ（.gitignore）
@@ -739,6 +746,8 @@ URLクエリで検索状態を共有（ダッシュボード連携に使用）�
 - ダッシュボードの各質問 → 本システムへ**ディープリンク**（共有リンク §1.3.1。例：`#tab=search&meeting=<会議ID>&speaker=<議員名>&scene=ippan`）。
 - 本システムの議案一覧の議員名 → ダッシュボードを開く（`DASHBOARD_URL` を設定）。
 
+> 2026-12-11 の時点で、議員マスタ・会議マスタの共有と `DASHBOARD_URL` は実装していない（`scripts/`・`mcp/`・`site.config.json` に `DASHBOARD_URL` は無い）。議員は名前の字（正規化して空白を除いたもの）で結んでいる。議会だよりとの結び付きは、`link-bulletin.mjs` が council-dashboard の `docs/data/questions.json` を読んで行い、council-dashboard は `public/data/` の `proceedings.json` などを読む。
+
 ---
 
 ## 10. セットアップとローカル実行
@@ -779,19 +788,25 @@ npm run build       # dist/日野町議会-会議録検索.html（オフライ�
 - `HINO_HL_NOAI=1` / `HINO_HL_MODEL` / `HINO_HL_TOP` … 注目テーマ生成の制御。
 - `HINO_BUNDLE_PDF=1` … `npm run build` 時に原本PDFを dist に同梱（完全オフライン配布用）。
 
-package.json（抜粋）
+package.json（scripts の全部。`fetch-pdfs.mjs` と `crawl-pages.mjs` は npm の命令が無いので、`node scripts/…` で動かす）
 ```json
 { "type": "module",
   "scripts": {
     "crawl": "node scripts/crawl.mjs",
     "extract": "node scripts/extract.mjs",
     "index": "node scripts/index.mjs",
+    "link-bulletin": "node scripts/link-bulletin.mjs",
+    "check": "node scripts/check-proceedings.mjs",
+    "check:ledger": "node scripts/check-ledger.mjs",
+    "ledger:draft": "node scripts/ledger-draft.mjs",
+    "highlights": "node scripts/highlights.mjs",
+    "test": "node --test scripts/test/*.test.mjs",
+    "split": "node scripts/index.mjs",
     "enrich": "node scripts/enrich.mjs",
     "embed": "node scripts/embed.mjs",
-    "highlights": "node scripts/highlights.mjs",
-    "fetch-pdfs": "node scripts/fetch-pdfs.mjs",
-    "crawl-pages": "node scripts/crawl-pages.mjs",
+    "candidates": "node scripts/dict-candidates.mjs",
     "build": "node scripts/build.mjs",
+    "build:data": "npm run crawl && npm run extract && npm run index && npm run link-bulletin && npm run highlights && npm run check",
     "preview": "node scripts/build-preview.mjs"
   } }
 ```
@@ -802,7 +817,7 @@ package.json（抜粋）
 
 ## 11. GitHub Pages デプロイ
 
-公開デプロイは **コミット済みの `public/data/*.json` から `build.mjs` で `dist/online` を生成して配信**する。巡回・抽出・索引・注目テーマ・会議ページ対応表の生成はローカルで行い、その結果（JSON）をコミットする運用。`.github/workflows/build-deploy.yml`：
+公開デプロイは **コミット済みの `public/data/*.json` から `build.mjs` で `dist/online` を生成して配信**する。巡回・抽出・索引・注目テーマ・会議ページ対応表の生成は、手元か、週1回の `update-data.yml`（GitHub Actions。新しい会議があれば `data/auto-update` の PR を作る）で行い、その結果（JSON）をコミットする運用。`.github/workflows/build-deploy.yml`：
 ```yaml
 name: build-deploy
 on:
@@ -814,12 +829,12 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - name: フロント生成（コミット済み索引からビルド）
         run: node scripts/build.mjs
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with: { path: dist/online }
   deploy:
     needs: build
@@ -827,7 +842,7 @@ jobs:
     environment: { name: github-pages, url: "${{ steps.dep.outputs.page_url }}" }
     steps:
       - id: dep
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
 ```
 > Settings → Pages を「GitHub Actions」に設定。配信対象は `dist/online`。fetch型なので相対パスで動作し、リポジトリ名に依存しません。オフライン配布は `dist/日野町議会-会議録検索.html` を共有ドライブへ。CIはコミット済みデータを読むだけなので、AI用の鍵をCIに置く必要はありません（`highlights.json` 等はローカルで生成してコミット）。
 
@@ -849,12 +864,21 @@ jobs:
 - [x] 初回検索フリーズの解消（正規化のビルド時 `norm` 事前計算＋map生成撤去＋デバウンス）
 - [x] 注目テーマ「議会で議論になっているテーマ」（`highlights.json` / `highlights.mjs`）
 - [x] ローカルPDF閲覧（`議事録本体/` ＋ `fetch-pdfs.mjs`）・会議ページ案内リンク（`meeting_pages.json` / `crawl-pages.mjs`）
-- [ ] GitHub Pages 公開（役場関係者レビュー）
+- [ ] GitHub Pages 公開（役場関係者レビュー）。公開は済んでいる（https://kken78.github.io/hino-council-search/ 。build-deploy.yml）
 - [ ] 生成AI付与・セマンティック検索の本番有効化
 - [ ] 注目テーマのAI再生成の本番運用（各自キーで `highlights.mjs`）
 - [ ] 議案区分の分類精度向上、漢数字⇔算用数字の正規化、辞書の継続拡充
 - [ ] reranker 併用のハイブリッド検索の精度評価
 - [ ] アクセシビリティ（JIS X 8341-3）対応・読み上げ最適化
+
+### 取り込みの状況と残りの作業（2026-12-11 の時点）
+
+- 収録している会議は、平成29年第1回（3月）定例会（2017-03-01）から令和8年7月臨時会議（2026-07-27）までの本会議68会議（定例会38・臨時会30）、PDF 269本、発言32,272。委員会の会議録は入っていない。
+- 最後に取り込んだ会議は令和8年7月臨時会議（自動の取り込み 2026-11-02。本文を索引に入れる直し 2026-11-07）。2026-11-09 の自動の取り込みは会議一覧の更新だけで、そのあと 2026-12-07 までの週1回の自動の取り込みは、いずれも成功し、取り込む会議が無かった。
+- 令和8年9月定例会議の会議録は、まだ入っていない（council-dashboard には議会だより第37号〔令和8年9月定例会議〕が入っている）。町のサイトに公開されているかは確認していない。
+- 週1回の自動の取り込み（`update-data.yml`）は、台帳を作らない（`ledger:draft` と `check:ledger` を行わない）。新しい会議が入ると、その会議の一般質問と質疑は、台帳の無い区切り（画面は「構造は機械の推定です」、MCP は `structure: "推定"`）として公開される。台帳を作るのは人の作業（「一般質問の構造の決まり」9、「質疑の構造の決まり」7）。
+- 一般質問の台帳（`data/ippan.tsv`）と質疑の台帳（`data/shitsugi.tsv`）は「人が確認したもの」としているが、だれがどのように確認したかの記録は、リポジトリに無い（台帳を作ったコミット 8eae238・1377761 の本文は1行）。質疑の台帳の 2026-11-28〜29 の直しの経緯は、コミット 5b0910f・493b21d の本文にある。
+- 一般質問の台帳の題のうち、議会だよりから取った題（`title_src` が `bulletin` の326行）の4行が、council-dashboard の main の `docs/data/questions.json` の題と字が合わない。台帳は「南比良」「“創造と進取の気象”」「路線広断念」「町用タブレット」、議会だよりは「南比線」「〝創造と進取の気象〟」「路線化断念」「町代用タブレット」（0000007562_20231213_0167 川東昭男 2、0000007924_20240614_0003 髙橋源三郎 2、0000008116_20240917_0029 加藤和幸 2、0000008489_20250613_0097 柚木記久雄 2）。議会だよりとの結び付けは題の字の一致によるので、いまの council-dashboard の main で `link-bulletin.mjs` を動かし直すと、この4問の議会だよりの分類（`topics` の `theme`）と位置（`qalign`）が `proceedings.json` と `gian.json` から外れる（2026-12-11 に手元で動かして確認し、データは戻した）。
 
 ---
 
