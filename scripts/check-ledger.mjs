@@ -3,11 +3,13 @@
 //   index.mjs の後に実行する（npm run check:ledger）。問題があれば件数と該当を出して終了コード 1。
 //   台帳の無い区切りは「下書き待ち」として件数を出す（エラーにはしない。npm run ledger:draft で下書きを作る）。
 //   質疑の bill が gian.json のその会議の議案に無いものは、件数と一覧を出す（エラーにはしない。前の会議の議案のことがある）。
+//   議会だよりの問いとの対応の表（data/ippan-bulletin.tsv）も台帳に照らす（議会だよりのデータとの照合は link-bulletin.mjs --check）。
 // 使い方: node scripts/check-ledger.mjs [--verbose]
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { readIndex } from "./lib/data.mjs";
+import { readBulletinTable, checkBulletinTable } from "./lib/bulletin-table.mjs";
 import { readLedger, readShitsugiLedger, readAisatsuLedger, KINDS, ROUND_KINDS, STYLES, STYLE_SRC, TITLE_SRC, CONF, CHAIR_KINDS, SHITSUGI_KINDS, SHITSUGI_CHAIR_KINDS, SPECIAL_BILLS } from "./lib/ledger.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -240,7 +242,8 @@ function run() {
   let bad = 0;
 
   // 一般質問
-  const { errors, waiting, stats } = checkLedger(proc, index, readLedger());
+  const ledger = readLedger();
+  const { errors, waiting, stats } = checkLedger(proc, index, ledger);
   console.log(`一般質問の区切り ${stats.segments}（台帳あり ${stats.ledgerSegments}・下書き待ち ${stats.waiting}）／問い ${stats.questions}`);
   console.log(`  方式：${fmt(stats.style)}`);
   console.log(`  題の出どころ：${fmt(stats.titleSrc)}`);
@@ -251,6 +254,11 @@ function run() {
     if (verbose) for (const s of waiting) console.log(`    - ${s.from} ${s.member} ${s.date}`);
   }
   bad += report("一般質問の台帳", errors);
+
+  // 議会だよりの問いとの対応の表
+  const table = readBulletinTable();
+  console.log(`議会だよりの問いとの対応の表：${table.length} 行（台帳の title_src が bulletin の問い ${ledger.rows.filter((r) => r.title_src === "bulletin").length}）`);
+  bad += report("議会だよりの問いとの対応の表", checkBulletinTable(table, ledger));
 
   // 質疑
   const S = checkShitsugiLedger(proc, index, readShitsugiLedger(), gian);

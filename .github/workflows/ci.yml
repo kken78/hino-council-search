@@ -21,6 +21,11 @@ jobs:
         run: npm test
       - name: 審議構造の精度レポート
         run: node scripts/check-proceedings.mjs
+      - name: 台帳と、議会だよりの問いとの対応の表の検査
+        run: node scripts/check-ledger.mjs
+      # 対応の表（data/ippan-bulletin.tsv）を council-dashboard の main の議会だよりに照らす（ファイルは書かない）
+      - name: 議会だよりの問いとの対応の表と、議会だよりのデータの照合
+        run: node scripts/link-bulletin.mjs --check
       - name: 統合MCPサーバーの構文チェック
         run: node --check mcp/hino-council-mcp.mjs
       - name: 本番ビルド（dist/online・オフラインHTML）
