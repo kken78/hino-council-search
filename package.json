@@ -31,6 +31,6 @@
     "pdfjs-dist": "^6.5.438"
   },
   "optionalDependencies": {
-    "@anthropic-ai/sdk": "^1.14.0"
+    "@anthropic-ai/sdk": "^1.25.0"
   }
 }
